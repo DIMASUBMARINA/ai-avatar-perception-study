@@ -1,35 +1,51 @@
 {
-  "metadata": {
-    "python_version": "3.14.3",
-    "os_name": "Windows",
-    "os_release": "11",
-    "architecture": "AMD64",
-    "processor": "Intel64 Family 6 Model 167 Stepping 1, GenuineIntel"
+  "dataset": {
+    "path": "data/real/participant_trials.csv",
+    "sha256": "28d6315ea21bd0fa75ace904c6a5c639dcb85231290d903efb0f3c9877c6f160",
+    "all_participants": 24,
+    "primary_participants": 22,
+    "excluded_prior_exposure": [
+      "yes"
+    ]
   },
   "summary": {
     "3s_limit": {
-      "sample_count": 8,
-      "accuracy_percent": 75.0,
-      "fpr_percent": 25.0,
-      "fnr_percent": 25.0,
+      "participant_count": 22,
+      "trial_count": 440,
+      "valid_trial_count": 439,
+      "accuracy_percent": 58.3612,
+      "fpr_percent": 42.3737,
+      "fnr_percent": 40.9091,
+      "d_prime": 0.4043,
       "latency_metrics_ms": {
-        "mean": 1138.75,
-        "median_p50": 1110.0,
-        "p95": 1382.5,
-        "p99": 1396.5
-      }
+        "mean_of_participant_means": 2720.0256698564594,
+        "mean_of_participant_medians": 2267.5795,
+        "trial_level_percentiles": {
+          "p50": 1943.1,
+          "p95": 6076.999999999998,
+          "p99": 12555.136000000011
+        }
+      },
+      "tir_percent": 0.22727272727272727
     },
     "unrestricted": {
-      "sample_count": 2,
-      "accuracy_percent": 100.0,
-      "fpr_percent": 0.0,
-      "fnr_percent": 0.0,
+      "participant_count": 22,
+      "trial_count": 440,
+      "valid_trial_count": 437,
+      "accuracy_percent": 60.2352,
+      "fpr_percent": 39.6591,
+      "fnr_percent": 39.7475,
+      "d_prime": 0.5427,
       "latency_metrics_ms": {
-        "mean": 3650.0,
-        "median_p50": 3650.0,
-        "p95": 4145.0,
-        "p99": 4189.0
-      }
+        "mean_of_participant_means": 5291.574844497606,
+        "mean_of_participant_medians": 3990.1386,
+        "trial_level_percentiles": {
+          "p50": 3257.0,
+          "p95": 16002.339999999998,
+          "p99": 32869.15599999995
+        }
+      },
+      "tir_percent": 0.6818181818181818
     }
   }
 }

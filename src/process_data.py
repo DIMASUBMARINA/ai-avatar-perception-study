@@ -1,10 +1,12 @@
-"""Data processing: schema check, warm-up filter, aggregation, bootstrap CIs, guardrail, tests.
+"""Data processing: schema check, warm-up filter, aggregation, bootstrap CIs, and guardrails.
 
-Writes to data/processed/: metrics_summary.csv, latency_by_load.csv, statistical_tests.csv.
+Writes processed benchmark and human-trial summaries to data/processed/.
 """
+import hashlib
+import json
+
 import numpy as np
 import pandas as pd
-from scipy import stats
 from scipy.stats import norm
 
 from common import ROOT, load_config, resolve, trial_flags, trials_path
@@ -27,22 +29,70 @@ def bootstrap_ci(arrays: tuple, stat_fn, n_boot: int, level: float, rng) -> tupl
     return float(lo), float(hi)
 
 
-def _mean(x): return x.mean(axis=1)
 def _median(x): return np.median(x, axis=1)
 def _p(q): return lambda x: np.percentile(x, q, axis=1)
-def _acc(ai, ch): return (ai == ch).mean(axis=1)
 
 
-def _fpr(ai, ch):
-    neg = (ai == 0).sum(axis=1)
-    fp = ((ai == 0) & (ch == 1)).sum(axis=1)
-    return np.where(neg > 0, fp / np.maximum(neg, 1), np.nan)
+def primary_analysis_trials(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """Apply the preregistered prior-exposure exclusion at participant level."""
+    excluded_values = set((cfg.get("participants") or {}).get("exclude_prior_exposure") or [])
+    if not excluded_values or "prior_exposure" not in df.columns or "participant_id" not in df.columns:
+        return df.copy()
+    exposure = df.groupby("participant_id")["prior_exposure"].first()
+    excluded_ids = exposure[exposure.isin(excluded_values)].index
+    return df[~df["participant_id"].isin(excluded_ids)].copy()
 
 
-def _fnr(ai, ch):
-    pos = (ai == 1).sum(axis=1)
-    fn = ((ai == 1) & (ch == 0)).sum(axis=1)
-    return np.where(pos > 0, fn / np.maximum(pos, 1), np.nan)
+def _condition_metrics(g: pd.DataFrame) -> dict:
+    valid = g[g["is_valid"]]
+    ai = valid["is_ai"].to_numpy()
+    choice = valid["user_choice"].to_numpy()
+    rt = valid["response_time_ms"].to_numpy()
+    tp = int(((ai == 1) & (choice == 1)).sum())
+    tn = int(((ai == 0) & (choice == 0)).sum())
+    fp = int(((ai == 0) & (choice == 1)).sum())
+    fn = int(((ai == 1) & (choice == 0)).sum())
+    n_valid = len(valid)
+    n_ai, n_real = tp + fn, fp + tn
+    hit_rate = tp / n_ai if n_ai else 0.0
+    false_alarm_rate = fp / n_real if n_real else 0.0
+    return {
+        "accuracy_pct": 100.0 * (tp + tn) / n_valid if n_valid else np.nan,
+        "fpr_pct": 100.0 * fp / n_real if n_real else np.nan,
+        "fnr_pct": 100.0 * fn / n_ai if n_ai else np.nan,
+        "mean_rt_ms": float(np.mean(rt)) if n_valid else np.nan,
+        "median_rt_ms": float(np.median(rt)) if n_valid else np.nan,
+        "d_prime": calculate_d_prime(hit_rate, false_alarm_rate, n_ai, n_real),
+        "tir_pct": 100.0 * (len(g) - n_valid) / len(g) if len(g) else np.nan,
+    }
+
+
+def _cluster_bootstrap_cis(g: pd.DataFrame, cfg: dict, rng) -> dict:
+    """Bootstrap participant-level metric means by resampling whole participants."""
+    if "participant_id" in g.columns:
+        groups = [participant for _, participant in g.groupby("participant_id", sort=False)]
+    else:
+        groups = [g.iloc[[index]] for index in range(len(g))]
+    if len(groups) < 2:
+        return {}
+    values = pd.DataFrame([_condition_metrics(group) for group in groups])
+    n_boot = cfg["stats"]["bootstrap_iterations"]
+    level = cfg["stats"]["ci_level"]
+    metric_names = ("accuracy_pct", "fpr_pct", "fnr_pct", "mean_rt_ms", "median_rt_ms", "d_prime")
+    draws = {name: [] for name in metric_names}
+    for selected in rng.integers(0, len(groups), size=(n_boot, len(groups))):
+        sample = values.iloc[selected]
+        for name in metric_names:
+            draws[name].append(sample[name].mean())
+    alpha = (100.0 - level) / 2.0
+    intervals = {}
+    for name, values in draws.items():
+        finite = np.asarray(values, dtype=float)
+        finite = finite[np.isfinite(finite)]
+        if finite.size:
+            low, high = np.percentile(finite, [alpha, 100.0 - alpha])
+            intervals[name] = (float(low), float(high))
+    return intervals
 
 
 def calculate_d_prime(hit_rate: float, fa_rate: float, n_signal: int, n_noise: int) -> float:
@@ -109,7 +159,7 @@ def aggregate_latency(df_bench: pd.DataFrame, cfg: dict, rng) -> pd.DataFrame:
     return pd.DataFrame(rows).round(3)
 
 
-# ----------------------------------------------------------------------------- part 2: human perception (pilot)
+# ----------------------------------------------------------------------------- part 2: human perception
 def load_human_trials(cfg: dict = None) -> pd.DataFrame:
     cfg = cfg or load_config()
     df = pd.read_csv(trials_path(cfg))
@@ -118,61 +168,76 @@ def load_human_trials(cfg: dict = None) -> pd.DataFrame:
     df["is_valid"] = ~flags.any(axis=1)
     df["is_correct"] = (df["is_ai"] == df["user_choice"])
     df["is_iqr_outlier"] = False
-    for cond, idx in df.groupby("condition").groups.items():
+    for _, idx in df.groupby("condition").groups.items():
         df.loc[idx, "is_iqr_outlier"] = iqr_outlier_flag(df.loc[idx, "response_time_ms"], cfg["stats"]["iqr_factor"])
     return df
 
 
 def aggregate_human(df: pd.DataFrame, cfg: dict, rng) -> pd.DataFrame:
-    """Positive class = AI avatar. FP: real judged AI; FN: AI judged real."""
-    n_boot, level = cfg["stats"]["bootstrap_iterations"], cfg["stats"]["ci_level"]
+    """Summarize the primary human sample with participant-clustered confidence intervals."""
+    participant_results = None
+    if "participant_id" in df.columns:
+        from participant_level import participant_table, participant_tests
+
+        participant_results = participant_tests(
+            participant_table(df),
+            cfg,
+            np.random.default_rng(cfg["experiment"]["random_seed"]),
+        )
     rows = []
     for cond, g in df.groupby("condition"):
         n_total = len(g)
-        tir = 100.0 * (~g["is_valid"]).sum() / n_total  # invalid trials are counted, not silently dropped
+        if "participant_id" in g.columns:
+            clusters = [participant for _, participant in g.groupby("participant_id", sort=False)]
+        else:
+            clusters = [g.iloc[[index]] for index in range(len(g))]
+        participant_values = pd.DataFrame([_condition_metrics(participant) for participant in clusters])
+        values = participant_values.mean(numeric_only=True).to_dict()
         v = g[g["is_valid"]]
-        ai, ch, rt = v["is_ai"].to_numpy(), v["user_choice"].to_numpy(), v["response_time_ms"].to_numpy()
-        tp = int(((ai == 1) & (ch == 1)).sum()); tn = int(((ai == 0) & (ch == 0)).sum())
-        fp = int(((ai == 0) & (ch == 1)).sum()); fn = int(((ai == 1) & (ch == 0)).sum())
-        hit_rate = tp / (tp + fn) if (tp + fn) else 0.0
-        fa_rate = fp / (fp + tn) if (fp + tn) else 0.0
+        rt = v["response_time_ms"].to_numpy()
         row = {
-            "condition": cond, "n_total": n_total, "sample_size": len(v), "tir_pct": tir,
-            "accuracy_pct": 100.0 * (tp + tn) / len(v),
-            "fpr_pct": 100.0 * fa_rate if (fp + tn) else np.nan,
-            "fnr_pct": 100.0 * fn / (tp + fn) if (tp + fn) else np.nan,
-            "d_prime": calculate_d_prime(hit_rate, fa_rate, tp + fn, fp + tn),
-            "mean_rt_ms": rt.mean(), "std_rt_ms": rt.std(ddof=1) if len(rt) > 1 else np.nan,
+            "condition": cond, "n_total": n_total, "sample_size": len(v),
+            "n_participants": int(g["participant_id"].nunique()) if "participant_id" in g else np.nan,
+            **values,
+            "tir_pct": 100.0 * (~g["is_valid"]).sum() / n_total,
+            "std_rt_ms": rt.std(ddof=1) if len(rt) > 1 else np.nan,
             "p25_rt_ms": np.percentile(rt, 25), "median_p50_ms": np.percentile(rt, 50),
             "p75_rt_ms": np.percentile(rt, 75), "p95_rt_ms": np.percentile(rt, 95),
             "p99_rt_ms": np.percentile(rt, 99),
             "n_iqr_outliers": int(v["is_iqr_outlier"].sum()),
         }
-        for name, arrays, fn_ in (
-            ("mean_rt_ms", (rt,), _mean), ("median_rt_ms", (rt,), _median),
-            ("accuracy_pct", (ai, ch), _acc), ("fpr_pct", (ai, ch), _fpr), ("fnr_pct", (ai, ch), _fnr),
-        ):
-            lo, hi = bootstrap_ci(arrays, fn_, n_boot, level, rng)
-            scale = 100.0 if name.endswith("_pct") else 1.0
-            row[f"{name}_ci95_low"], row[f"{name}_ci95_high"] = lo * scale, hi * scale
+        for name, (lo, hi) in _cluster_bootstrap_cis(g, cfg, rng).items():
+            row[f"{name}_ci95_low"], row[f"{name}_ci95_high"] = lo, hi
+        if participant_results is not None:
+            condition_means = participant_results[
+                (participant_results["analysis"] == "condition mean over participants")
+                & (participant_results["condition"] == cond)
+            ].set_index("metric")
+            for name in ("accuracy_pct", "fpr_pct", "fnr_pct", "d_prime", "median_rt_ms"):
+                if name in condition_means.index:
+                    metric = condition_means.loc[name]
+                    row[name] = metric["estimate"]
+                    row[f"{name}_ci95_low"] = metric["ci_low"]
+                    row[f"{name}_ci95_high"] = metric["ci_high"]
         rows.append(row)
-    return pd.DataFrame(rows).round(3)
+    return pd.DataFrame(rows)
 
 
-def run_statistical_tests(df: pd.DataFrame, a: str = "3s_limit", b: str = "unrestricted") -> pd.DataFrame:
-    """Compare conditions (illustrative only at this sample size)."""
-    va, vb = (df[(df["condition"] == c) & df["is_valid"]] for c in (a, b))
-    out = []
-    if len(va) and len(vb):
-        table = [[int(va["is_correct"].sum()), int((~va["is_correct"]).sum())],
-                 [int(vb["is_correct"].sum()), int((~vb["is_correct"]).sum())]]
-        _, p_acc = stats.fisher_exact(table)
-        out.append({"test": "Fisher exact (accuracy)", "comparison": f"{a} vs {b}",
-                    "n_a": len(va), "n_b": len(vb), "statistic": np.nan, "p_value": p_acc})
-        u, p_rt = stats.mannwhitneyu(va["response_time_ms"], vb["response_time_ms"], alternative="two-sided")
-        out.append({"test": "Mann-Whitney U (response time)", "comparison": f"{a} vs {b}",
-                    "n_a": len(va), "n_b": len(vb), "statistic": u, "p_value": p_rt})
-    return pd.DataFrame(out).round(4)
+def run_statistical_tests(
+    df: pd.DataFrame, a: str = "3s_limit", b: str = "unrestricted", cfg: dict = None
+) -> pd.DataFrame:
+    """Compare repeated-measures conditions using participant-paired tests."""
+    from participant_level import participant_table, participant_tests
+
+    cfg = cfg or load_config()
+    df = primary_analysis_trials(df, cfg)
+    if "participant_id" not in df.columns:
+        return pd.DataFrame(columns=["analysis", "metric", "condition", "n", "estimate", "ci_low", "ci_high",
+                                     "statistic", "p_value", "note"])
+    table = participant_table(df)
+    table = table[table["condition"].isin((a, b))]
+    results = participant_tests(table, cfg, np.random.default_rng(cfg["experiment"]["random_seed"]), a, b)
+    return results[results["analysis"].str.startswith("paired difference")].reset_index(drop=True)
 
 
 # ----------------------------------------------------------------------------- orchestration
@@ -192,16 +257,76 @@ def process_and_aggregate(input_path=None, output_dir=None) -> dict:
     print("[STEP 2] Aggregating system latency (p50/p95/p99 + bootstrap 95% CI)")
     latency = aggregate_latency(bench, cfg, rng)
 
-    print(f"[STEP 3] Aggregating human perception metrics from {trials_path(cfg)}")
-    trials = load_human_trials(cfg)
+    print(f"[STEP 3] Aggregating primary human sample from {trials_path(cfg)}")
+    all_trials = load_human_trials(cfg)
+    trials = primary_analysis_trials(all_trials, cfg)
     metrics = aggregate_human(trials, cfg, rng)
-    tests = run_statistical_tests(trials)
+    if "participant_id" in all_trials.columns:
+        from participant_level import run as run_participant_analysis
+        _, participant_results, _ = run_participant_analysis(cfg, out)
+        primary_means = participant_results[
+            (participant_results["sample"] == "primary")
+            & (participant_results["analysis"] == "condition mean over participants")
+        ]
+        for metric, source_metric in (
+            ("accuracy_pct", "accuracy_pct"),
+            ("fpr_pct", "fpr_pct"),
+            ("fnr_pct", "fnr_pct"),
+            ("d_prime", "d_prime"),
+            ("median_rt_ms", "median_rt_ms"),
+        ):
+            for result in primary_means[primary_means["metric"] == source_metric].itertuples(index=False):
+                row_index = metrics.index[metrics["condition"] == result.condition]
+                if len(row_index):
+                    metrics.loc[row_index, metric] = result.estimate
+                    metrics.loc[row_index, f"{metric}_ci95_low"] = result.ci_low
+                    metrics.loc[row_index, f"{metric}_ci95_high"] = result.ci_high
+    else:
+        participant_results = pd.DataFrame()
+        pd.DataFrame().to_csv(out / "participant_table.csv", index=False)
+        pd.DataFrame().to_csv(out / "participant_level_tests.csv", index=False)
+    tests = run_statistical_tests(trials, cfg=cfg)
 
     metrics.to_csv(out / "metrics_summary.csv", index=False)
     latency.to_csv(out / "latency_by_load.csv", index=False)
     tests.to_csv(out / "statistical_tests.csv", index=False)
-    print(f"[EXPORT] metrics_summary.csv, latency_by_load.csv, statistical_tests.csv -> {out}")
-    return {"metrics": metrics, "latency": latency, "tests": tests}
+    human_path = trials_path(cfg)
+    digest = hashlib.sha256(human_path.read_bytes()).hexdigest()
+    summary = {}
+    for row in metrics.to_dict(orient="records"):
+        summary[row["condition"]] = {
+            "participant_count": int(row["n_participants"]),
+            "trial_count": int(row["n_total"]),
+            "valid_trial_count": int(row["sample_size"]),
+            "accuracy_percent": row["accuracy_pct"],
+            "fpr_percent": row["fpr_pct"],
+            "fnr_percent": row["fnr_pct"],
+            "d_prime": row["d_prime"],
+            "latency_metrics_ms": {
+                "mean_of_participant_means": row["mean_rt_ms"],
+                "mean_of_participant_medians": row["median_rt_ms"],
+                "trial_level_percentiles": {
+                    "p50": row["median_p50_ms"],
+                    "p95": row["p95_rt_ms"],
+                    "p99": row["p99_rt_ms"],
+                },
+            },
+            "tir_percent": row["tir_pct"],
+        }
+    with open(out / "metrics_summary.json", "w", encoding="utf-8") as f:
+        json.dump({
+            "dataset": {
+                "path": human_path.relative_to(ROOT).as_posix() if human_path.is_relative_to(ROOT) else human_path.as_posix(),
+                "sha256": digest,
+                "all_participants": int(all_trials["participant_id"].nunique()) if "participant_id" in all_trials else None,
+                "primary_participants": int(trials["participant_id"].nunique()) if "participant_id" in trials else None,
+                "excluded_prior_exposure": (cfg.get("participants") or {}).get("exclude_prior_exposure", []),
+            },
+            "summary": summary,
+        }, f, indent=2, ensure_ascii=False)
+    print(f"[EXPORT] metrics_summary.csv, metrics_summary.json, latency_by_load.csv, "
+          f"statistical_tests.csv, participant-level outputs -> {out}")
+    return {"metrics": metrics, "latency": latency, "tests": tests, "participant_tests": participant_results}
 
 
 if __name__ == "__main__":

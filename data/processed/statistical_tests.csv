@@ -1,3 +1,7 @@
-test,comparison,n_a,n_b,statistic,p_value
-Fisher exact (accuracy),3s_limit vs unrestricted,479,477,,0.2601
-Mann-Whitney U (response time),3s_limit vs unrestricted,479,477,79946.0,0.0
+analysis,metric,condition,n,estimate,ci_low,ci_high,statistic,p_value,note
+paired difference 3s_limit - unrestricted,accuracy_pct,,22,-1.874,-8.4734,5.1248,101.5,0.6254,
+paired difference 3s_limit - unrestricted,fpr_pct,,22,2.7146,-4.798,10.0025,66.0,0.389,
+paired difference 3s_limit - unrestricted,fnr_pct,,22,1.1616,-7.9293,9.798,70.0,0.7554,
+paired difference 3s_limit - unrestricted,d_prime,,22,-0.1384,-0.5212,0.2162,94.0,0.4547,
+paired difference 3s_limit - unrestricted,median_rt_ms,,22,-1722.5591,-2706.3443,-851.0627,24.0,0.0004,
+paired difference 3s_limit - unrestricted,accuracy_all_pct,,22,-1.8182,-8.1875,5.0,101.5,0.6249,

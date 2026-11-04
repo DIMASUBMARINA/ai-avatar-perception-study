@@ -39,10 +39,13 @@ $$
 ### Guardrail metric (share of invalid trials)
 
 $$
-TIR=\frac{\left|\{i:\ t_i<t_{min}\ \lor\ t_i>t_{max}\}\right|}{N}\cdot 100\%,\qquad TIR \le 15\%
+TIR=\frac{\left|\{i:\text{ trial }i\text{ is invalid}\}\right|}{N_{\text{total}}}\cdot 100\%,
+\qquad TIR \le 15\%
 $$
 
 No upper bound $t_{max}$ is set by default, so the condition $t_i>t_{max}$ then never applies.
+For web trials, invalidity also includes the configured focus-loss and exposure-overshoot rules.
+The denominator is all trials in the condition, including invalid trials.
 
 Invalid trials are **not deleted silently** (that would cause selection bias); they are counted in $TIR$.
 For data from the web experiment, a trial is additionally invalid if the participant switched tabs or if the face stayed on screen
@@ -56,7 +59,8 @@ CI_{95\%}=\left[\,\hat\theta^{*}_{(0.025)},\ \hat\theta^{*}_{(0.975)}\,\right]
 $$
 
 where $\hat\theta^{*}_{(q)}$ is the $q$-quantile of the bootstrap distribution of the statistic over $B=2000$ resamples with replacement
-(`numpy.random.default_rng(42)`).
+(`numpy.random.default_rng(42)`). Human-trial confidence intervals resample participants as clusters; benchmark latency intervals
+resample benchmark runs within each load level.
 
 ### Table of notation
 
@@ -66,7 +70,8 @@ where $\hat\theta^{*}_{(q)}$ is the $q$-quantile of the bootstrap distribution o
 | $\hat{y}_i \in \{0,1\}$ | Participant's answer | — |
 | $t_i$ | Response time | ms |
 | $t_{min}, t_{max}$ | Bounds of a valid response time (lower bound 200; the upper bound is optional and unset by default) | ms |
-| $N$ | Number of valid trials in the condition | — |
+| $N_{\text{valid}}$ | Number of valid trials in the condition, used for accuracy and error-rate denominators | — |
+| $N_{\text{total}}$ | Total number of trials in the condition, including invalid trials; used for TIR | — |
 | $TP, TN, FP, FN$ | Entries of the confusion matrix | — |
 | $Acc$ | Detection accuracy | % |
 | $FPR, FNR$ | False positive / false negative rates | % |
@@ -82,11 +87,12 @@ where $\hat\theta^{*}_{(q)}$ is the $q$-quantile of the bootstrap distribution o
 
 ```mermaid
 flowchart LR
-    S[("data/sample/sample_logs.csv<br/>pilot trials")]
+    S[("dataset.human_trials_path<br/>data/real/participant_trials.csv by default")]
     C["config.yaml<br/>seed, load, guardrails"]
     B["src/benchmark.py<br/>warm-up + benchmark runs"]
     R[("data/raw/test_run.jsonl<br/>raw measurements + phase")]
     P["src/process_data.py<br/>warm-up filter, p50/p95/p99,<br/>bootstrap 95% CI, TIR"]
+    PL["src/participant_level.py<br/>prior-exposure primary sample,<br/>paired tests + cluster bootstrap"]
     M[("data/processed/*.csv<br/>metrics_summary, latency_by_load")]
     V["src/visualize.py<br/>fig1..fig4 (.pdf + .png)"]
     F[("reports/figures/")]
@@ -99,6 +105,8 @@ flowchart LR
     S --> P
     C --> P
     P -- "MP3: aggregates, CI, guardrail TIR" --> M
+    P --> PL
+    PL --> M
     M --> V
     V --> F
     M --> N
@@ -114,4 +122,4 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | MP1 | `benchmark.py`, `time.perf_counter_ns()` around `evaluate_batch` | Pure batch processing time (I/O outside the timer) | `batch_latency_us` |
 | MP2 | `process_data.filter_warmup` | Cold-start cut-off | `phase == "warmup"` is discarded |
-| MP3 | `process_data.aggregate_*` | Aggregation, bootstrap CI, guardrail | `p50/p95/p99`, `ci95_*`, `tir_pct`, `error_rate_pct` |
+| MP3 | `process_data.aggregate_*` | Aggregation, participant-clustered human CI, bootstrap-run latency CI, guardrail | `p50/p95/p99`, `ci95_*`, `tir_pct`, `error_rate_pct` |

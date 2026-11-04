@@ -23,10 +23,10 @@ import pandas as pd
 from scipy import stats
 
 from common import load_config, resolve, trials_path
-from process_data import load_human_trials
+from process_data import calculate_d_prime, load_human_trials
 
 A, B = "3s_limit", "unrestricted"
-PAIRED_METRICS = ["accuracy_pct", "fpr_pct", "fnr_pct", "median_rt_ms", "accuracy_all_pct"]
+PAIRED_METRICS = ["accuracy_pct", "fpr_pct", "fnr_pct", "d_prime", "median_rt_ms", "accuracy_all_pct"]
 MIN_PAIRS = 6   # fewer participants than this: no p-value is reported (Wilcoxon would be meaningless)
 
 
@@ -36,12 +36,20 @@ def participant_table(df: pd.DataFrame) -> pd.DataFrame:
     for (pid, cond), g in df.groupby(["participant_id", "condition"]):
         v = g[g["is_valid"]]
         neg, pos = v[v["is_ai"] == 0], v[v["is_ai"] == 1]
+        hits = int((pos["user_choice"] == 1).sum())
+        false_alarms = int((neg["user_choice"] == 1).sum())
         rows.append({
             "participant_id": pid, "condition": cond, "n_trials": len(g), "n_valid": len(v),
             "tir_pct": 100.0 * (1 - len(v) / len(g)),
             "accuracy_pct": 100.0 * v["is_correct"].mean() if len(v) else np.nan,
             "fpr_pct": 100.0 * (neg["user_choice"] == 1).mean() if len(neg) else np.nan,
             "fnr_pct": 100.0 * (pos["user_choice"] == 0).mean() if len(pos) else np.nan,
+            "d_prime": calculate_d_prime(
+                hits / len(pos) if len(pos) else 0.0,
+                false_alarms / len(neg) if len(neg) else 0.0,
+                len(pos), len(neg),
+            ),
+            "mean_rt_ms": v["response_time_ms"].mean() if len(v) else np.nan,
             "median_rt_ms": v["response_time_ms"].median() if len(v) else np.nan,
             "accuracy_all_pct": 100.0 * g["is_correct"].mean(),
         })
@@ -70,31 +78,31 @@ def _cluster_ci(values: np.ndarray, n_boot: int, level: float, rng) -> tuple:
     return float(np.percentile(means, lo)), float(np.percentile(means, hi))
 
 
-def participant_tests(table: pd.DataFrame, cfg: dict, rng) -> pd.DataFrame:
+def participant_tests(table: pd.DataFrame, cfg: dict, rng, a: str = A, b: str = B) -> pd.DataFrame:
     n_boot, level = cfg["stats"]["bootstrap_iterations"], cfg["stats"]["ci_level"]
     rows = []
     for metric in PAIRED_METRICS:
         wide = table.pivot(index="participant_id", columns="condition", values=metric)
-        if A not in wide or B not in wide:
+        if a not in wide or b not in wide:
             continue
         # per-condition means over participants
-        for cond in (A, B):
+        for cond in (a, b):
             col = wide[cond].dropna().to_numpy()
             lo, hi = _cluster_ci(col, n_boot, level, rng)
             rows.append({"analysis": "condition mean over participants", "metric": metric, "condition": cond,
                          "n": len(col), "estimate": col.mean() if len(col) else np.nan, "ci_low": lo, "ci_high": hi,
                          "statistic": np.nan, "p_value": np.nan, "note": ""})
         # paired difference A - B
-        pair = wide[[A, B]].dropna()
-        diff = (pair[A] - pair[B]).to_numpy()
+        pair = wide[[a, b]].dropna()
+        diff = (pair[a] - pair[b]).to_numpy()
         stat, p, note = _wilcoxon(diff)
         lo, hi = _cluster_ci(diff, n_boot, level, rng)
-        rows.append({"analysis": f"paired difference {A} - {B}", "metric": metric, "condition": "",
+        rows.append({"analysis": f"paired difference {a} - {b}", "metric": metric, "condition": "",
                      "n": len(diff), "estimate": diff.mean() if len(diff) else np.nan, "ci_low": lo, "ci_high": hi,
                      "statistic": stat, "p_value": p, "note": note})
     # accuracy against chance (50%) in each condition
     wide = table.pivot(index="participant_id", columns="condition", values="accuracy_pct")
-    for cond in (A, B):
+    for cond in (a, b):
         if cond not in wide:
             continue
         col = wide[cond].dropna().to_numpy()

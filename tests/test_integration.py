@@ -37,6 +37,22 @@ def test_web_export_schema_is_readable_by_pipeline(monkeypatch):
     assert set(df["condition"]) == {"3s_limit", "unrestricted"}
     metrics = p.aggregate_human(df, cfg, np.random.default_rng(1))
     assert set(metrics["condition"]) == {"3s_limit", "unrestricted"}
+    assert metrics["n_participants"].eq(2).all()
+    from participant_level import participant_table, participant_tests
+    expected = participant_tests(
+        participant_table(df),
+        cfg,
+        np.random.default_rng(cfg["experiment"]["random_seed"]),
+    )
+    expected = expected[expected["analysis"] == "condition mean over participants"]
+    for metric in ("accuracy_pct", "fpr_pct", "fnr_pct", "d_prime", "median_rt_ms"):
+        for result in expected[expected["metric"] == metric].itertuples(index=False):
+            row = metrics[metrics["condition"] == result.condition].iloc[0]
+            assert row[metric] == result.estimate
+            assert row[f"{metric}_ci95_low"] == result.ci_low
+            assert row[f"{metric}_ci95_high"] == result.ci_high
+    tests = p.run_statistical_tests(df, cfg=cfg)
+    assert tests["analysis"].str.startswith("paired difference").all()
 
 
 def test_configured_trials_file_exists(monkeypatch):
@@ -126,7 +142,9 @@ def test_rules_are_skipped_without_columns(monkeypatch):
     import process_data as p
     from common import load_config
     monkeypatch.delenv("AVATAR_TRIALS_PATH", raising=False)
-    df = p.load_human_trials(load_config())
+    cfg = load_config()
+    cfg["dataset"]["human_trials_path"] = cfg["dataset"]["sample_logs_path"]
+    df = p.load_human_trials(cfg)
     assert not df[["invalid_focus", "invalid_exposure"]].any().any()
 
 

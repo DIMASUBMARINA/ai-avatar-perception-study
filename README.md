@@ -17,7 +17,7 @@ This repository contains an experiment platform, empirical human data, a statist
 - **RQ1:** Does limiting viewing time to **3 seconds** reduce detection accuracy ($\text{Acc}$) compared with unrestricted viewing?
 - **RQ2:** Does time pressure lead to an asymmetric increase in cognitive errors? The positive class is the AI avatar, where **FPR** denotes a real face judged as AI (hyper-skepticism) and **FNR** denotes an AI face judged as real (unwarranted trust).
 
-> **Data status.** Human trial data has been successfully collected via the web experiment (`web/`), validated, and processed through the analysis pipeline (`data/processed/`). Statistical metrics, participant-level evaluations, and confidence intervals are generated and fully synchronized with Section 4 of the paper (`reports/paper_section_4.md`).
+> **Data status.** The committed web dataset contains 24 participants (960 trials). The primary analysis excludes the two participants reporting prior exposure; all 24 are retained in a sensitivity analysis. The notebook, generated tables, figures, and paper section are based on the configured real dataset.
 
 ---
 
@@ -32,9 +32,10 @@ ai-avatar-perception-study/
 │   │   ├── test_run.jsonl          # Raw system benchmark measurements (warmup & benchmark phases)
 │   │   └── run_metadata.json       # Benchmark environment parameters (CPU, RAM, OS, Python)
 │   ├── processed/
-│   │   ├── metrics_summary.csv     # Perceptual metrics per condition (Acc, FPR, FNR, d', RT, TIR + 95% CI)
+│   │   ├── metrics_summary.csv     # Primary-sample participant means and cluster-bootstrap CIs
+│   │   ├── metrics_summary.json    # Summary with source path, participant counts, and SHA-256
 │   │   ├── latency_by_load.csv     # Latency p50/p95/p99 per load level + 95% CI
-│   │   ├── statistical_tests.csv   # Mann–Whitney & Fisher exact test outputs
+│   │   ├── statistical_tests.csv   # Paired participant-level condition comparisons
 │   │   ├── participant_table.csv   # Per-participant metrics across viewing conditions
 │   │   └── participant_level_tests.csv # Paired Wilcoxon tests and bootstrap CIs
 │   └── sample/
@@ -87,8 +88,7 @@ pip install -r requirements.txt
 
 # Execute full analysis & figure pipeline
 python src/benchmark.py       # -> data/raw/test_run.jsonl, run_metadata.json
-python src/process_data.py    # -> data/processed/*.csv
-python src/participant_level.py # -> data/processed/participant_table.csv
+python src/process_data.py    # -> data/processed/*.csv and participant-level analyses
 python src/visualize.py       # -> reports/figures/*.pdf, *.png
 
 # Execute the analysis notebook in-place
@@ -134,7 +134,7 @@ dataset:
 ```
 Re-run processing and figure generation:
 ```bash
-python src/process_data.py && python src/participant_level.py && python src/visualize.py
+python src/process_data.py && python src/visualize.py
 jupyter nbconvert --to notebook --execute --inplace notebooks/01_data_analysis.ipynb
 ```
 
@@ -142,43 +142,42 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/01_data_analysis.i
 
 ## Results & Discussion
 
-### Methodology
-- **Warm-up:** At every load level 20 warm-up runs (`phase="warmup"`) are discarded and 30 working runs are analyzed (`phase="benchmark"`), totaling 210 benchmark measurements.
-- **Statistics:** Metrics are reported as $\text{Mean} \pm \text{SD}$ alongside $95\%$ bootstrap confidence intervals (percentile method, $B = 2000$, seed 42).
-- **Guardrails:** Total Invalid Rate ($\text{TIR}$) tracks responses failing validation rules (e.g., response time $< 200\text{ ms}$, tab focus loss, or timer overshoot).
-- **Exclusion Criteria:** Prior exposure screening (`exclude_prior_exposure`) isolates participants who previously encountered stimuli or answers.
+### Methodology and primary results
 
-### Table 1. Quantitative Baseline Comparison across Viewing Conditions
+- **Participants:** 24 completed both conditions. The preregistered primary analysis excludes the two participants who reported prior exposure; the sensitivity analysis includes all participants.
+- **Invalid trials:** Invalidity is reported rather than silently dropping records. TIR uses all trials as its denominator; primary-sample TIR is 0.23% for `3s_limit` and 0.68% for `unrestricted`.
+- **Estimates and uncertainty:** The table reports the mean of participant-level outcomes with participant-clustered 95% bootstrap CIs ($B=2000$, seed 42). Condition contrasts use paired Wilcoxon signed-rank tests.
+- **Benchmark:** The CNNDetector figures from an earlier draft are omitted because no source or comparable evaluation protocol was provided.
 
-| Condition / Model | Exposure ($t$) | Acc (%) $\uparrow$ | FPR (%) $\downarrow$ | FNR (%) $\downarrow$ | $d'$ $\uparrow$ | RT (ms) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| Random Guessing | — | 50.00 | 50.00 | 50.00 | 0.00 | — |
-| CNNDetector (SOTA) | Batch | *88.50* | *11.20* | *11.80* | *1.21* | — |
-| Human (3s Constraint) | $t = 3\text{s}$ | 75.00 $\pm$ 18.24 | 25.00 $\pm$ 18.24 | 25.00 $\pm$ 18.24 | 1.05 $\pm$ 0.31 | *1138.75* $\pm$ 182.24 |
-| Human (Unrestricted) | $t = \infty$ | **100.00** $\pm$ 0.00 | **0.00** $\pm$ 0.00 | **0.00** $\pm$ 0.00 | **1.35** $\pm$ 0.20 | 3650.00 $\pm$ 777.82 |
+| Condition | Participants | Accuracy (%) | FPR (%) | FNR (%) | $d'$ | Median response time per participant (ms) |
+| :--- | ---: | :---: | :---: | :---: | :---: | :---: |
+| 3 s limit | 22 | 58.36 [52.00, 64.04] | 42.37 [35.10, 50.20] | 40.91 [34.09, 48.64] | 0.404 [0.057, 0.686] | 2267.58 [1822.10, 2728.64] |
+| Unrestricted | 22 | 60.24 [54.02, 66.67] | 39.66 [31.47, 48.18] | 39.75 [32.22, 47.02] | 0.543 [0.205, 0.900] | 3990.14 [2886.13, 5140.64] |
+
+The paired accuracy difference (`3s_limit` minus `unrestricted`) was −1.87 percentage points (95% CI [−8.47, 5.12], Wilcoxon $p=0.625$); this study does not show evidence of an accuracy difference between conditions. The all-participant sensitivity analysis gives the same conclusion (difference −3.59 points, $p=0.352$). The paired median response-time difference was −1722.56 ms (95% CI [−2706.34, −851.06], $p=0.0004$). Do not interpret the non-significant accuracy test as proof of equivalence.
 
 ### Table 2. Latency of the Trial-Processing Function (µs) by Load Level
 
-| Load (trials/batch) | N runs | Mean ± SD | Median (p25–p75) [95% CI] | p95 | p99 | TIR (%) |
+| Load (trials/batch) | N runs | Mean ± SD | Median (p25–p75) [95% CI] | p95 | p99 | Invalid sampled trials (%) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| 1 | 30 | 0.29 ± 0.04 | 0.28 (0.25–0.32) [0.27; 0.30] | 0.37 | 0.37 | 6.7 |
-| 2 | 30 | 0.39 ± 0.07 | 0.36 (0.35–0.41) [0.35; 0.39] | 0.51 | 0.64 | 3.3 |
-| 5 | 30 | 0.83 ± 0.17 | 0.81 (0.69–0.94) [0.70; 0.89] | 1.14 | 1.23 | 10.7 |
-| 10 | 30 | 1.16 ± 0.10 | 1.15 (1.12–1.16) [1.13; 1.16] | 1.23 | 1.51 | 10.7 |
-| 20 | 30 | 2.10 ± 0.46 | 1.97 (1.92–2.01) [1.93; 1.99] | 2.96 | 3.81 | 8.3 |
-| 50 | 30 | 4.30 ± 0.14 | 4.27 (4.24–4.32) [4.24; 4.31] | 4.44 | 4.80 | 9.5 |
-| 100 | 30 | 11.68 ± 4.11 | 11.37 (10.12–11.86) [10.92; 11.76] | 12.50 | 26.71 | 8.5 |
+| 1 | 30 | 1.10 ± 0.40 | 0.90 (0.80–1.50) [0.80; 1.25] | 1.70 | 1.84 | 0.0 |
+| 2 | 30 | 2.02 ± 0.65 | 1.85 (1.70–2.20) [1.70; 2.05] | 2.83 | 4.31 | 0.0 |
+| 5 | 30 | 3.35 ± 3.19 | 2.70 (2.60–2.90) [2.60; 2.80] | 3.91 | 15.43 | 0.0 |
+| 10 | 30 | 4.00 ± 0.34 | 4.00 (3.80–4.18) [3.80; 4.10] | 4.41 | 5.00 | 0.3 |
+| 20 | 30 | 7.77 ± 0.86 | 7.55 (7.30–8.10) [7.40; 7.90] | 8.77 | 10.60 | 0.0 |
+| 50 | 30 | 20.98 ± 13.18 | 17.75 (15.25–20.18) [15.55; 20.05] | 47.86 | 68.77 | 0.1 |
+| 100 | 30 | 32.21 ± 5.42 | 31.30 (30.13–31.90) [30.55; 31.80] | 39.71 | 53.22 | 0.2 |
 
 ### Figures
 
 ![Perception Study Main Metrics](reports/figures/fig1_perception_metrics.png)
-*Fig. 1. Multi-panel empirical evaluation of human perception metrics: (a) Response Latency, (b) Classification Accuracy relative to baselines, and (c) Error Asymmetry under brief exposure.*
+*Fig. 1. Human perception summary with participant-clustered 95% confidence intervals.*
 
 ![Latency Plot](reports/figures/fig1_latency_vs_load.png)
 *Fig. 2. Latency percentiles (p50/p95/p99) vs. load on log-log scale with 95% bootstrap CIs.*
 
 ![Distribution Boxplot](reports/figures/fig2_distribution_boxplot.png)
-*Fig. 3. Response time distributions across viewing conditions.*
+*Fig. 3. Valid response-time distributions in the primary sample; points represent trials and the mean CI resamples participants.*
 
 ![Accuracy Comparison](reports/figures/fig3_accuracy_comparison.png)
 *Fig. 4. Detection accuracy with 95% CIs relative to chance (50%).*
@@ -211,7 +210,7 @@ flowchart LR
 | :--- | :--- |
 | Raw measurements with warm-up filter & benchmark (≥ 100 records) | `src/benchmark.py` → `data/raw/test_run.jsonl` |
 | Load configuration parameters & metadata logging | `config.yaml`, `data/raw/run_metadata.json` |
-| Processing pipeline (median, p95, p99, bootstrap CIs, TIR guardrail) | `src/process_data.py` → `data/processed/*.csv` |
+| Processing pipeline (median, p95, p99, participant-clustered CIs, TIR guardrail) | `src/process_data.py` → `data/processed/*.csv` |
 | Reproducible notebook (executed outputs, seed 42, Markdown narrative) | `notebooks/01_data_analysis.ipynb` |
 | Scientific figures (unit labels, 95% CIs, colorblind palette, PDF & 300 DPI PNG) | `src/visualize.py` → `reports/figures/` |
 | Formal domain model (LaTeX formulas + Mermaid diagram) | `docs/domain_model.md` |

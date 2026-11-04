@@ -1,4 +1,4 @@
-"""Publication-ready figures built from data/processed/*.csv and the sample trials.
+"""Publication-ready figures built from data/processed/*.csv and primary human trials.
 
 Rules: labelled axes with units (log scale for wide ranges), 95% CIs on every plot,
 colorblind palette with distinct markers/line styles/hatches. Export: .pdf (vector) and .png (300 DPI).
@@ -63,7 +63,7 @@ def fig1_latency_vs_load(lat: pd.DataFrame, out_dir):
 
 
 def fig2_distribution_boxplot(trials: pd.DataFrame, metrics: pd.DataFrame, out_dir):
-    """Response-time distribution per condition with mean and 95% CI."""
+    """Response-time distribution with a participant-clustered mean 95% CI."""
     v = trials[trials["is_valid"]]
     conds = list(metrics["condition"])
     fig, ax = plt.subplots(figsize=(7, 5))
@@ -71,19 +71,20 @@ def fig2_distribution_boxplot(trials: pd.DataFrame, metrics: pd.DataFrame, out_d
                 palette=PALETTE[:len(conds)], boxprops=dict(alpha=0.6), showfliers=False, legend=False, ax=ax)
     for i, c in enumerate(conds):
         y = v.loc[v["condition"] == c, "response_time_ms"]
-        ax.scatter(np.full(len(y), i) + np.linspace(-0.12, 0.12, len(y)), y, marker=MARKERS[i],
-                   color="black", s=36, zorder=3, label=None)
+        jitter = np.random.default_rng(42 + i).uniform(-0.18, 0.18, len(y))
+        ax.scatter(np.full(len(y), i) + jitter, y, marker="o",
+                   color=PALETTE[i], alpha=0.22, s=12, zorder=3, label=None)
         m = metrics.loc[metrics["condition"] == c].iloc[0]
         ax.errorbar(i + 0.32, m["mean_rt_ms"],
                     yerr=[[m["mean_rt_ms"] - m["mean_rt_ms_ci95_low"]], [m["mean_rt_ms_ci95_high"] - m["mean_rt_ms"]]],
                     fmt="D", color="black", markerfacecolor="white", capsize=5, zorder=4,
-                    label="Mean ± 95% bootstrap CI" if i == 0 else None)
+                    label="Mean ± 95% participant-clustered CI" if i == 0 else None)
     ax.set_xticks(range(len(conds)))
     ax.set_xticklabels([f"{c}\n(n={int(n)})" for c, n in zip(conds, metrics["sample_size"])])
     ax.set_ylim(bottom=0)
     ax.set_xlabel("Viewing condition")
     ax.set_ylabel("Response time (ms)")
-    ax.set_title("Response Time Distribution by Condition (pilot sample)", fontsize=11)
+    ax.set_title("Response Time Distribution by Condition (primary sample)", fontsize=11)
     ax.legend(loc="upper left")
     return _save(fig, "fig2_distribution_boxplot", out_dir)
 
@@ -128,7 +129,7 @@ def fig4_error_asymmetry(metrics: pd.DataFrame, out_dir):
     return _save(fig, "fig4_error_asymmetry", out_dir)
 
 def fig1_perception_metrics(trials: pd.DataFrame, metrics: pd.DataFrame, out_dir):
-    """Multi-panel scientific figure combining accuracy, latencies, and errors."""
+    """Multi-panel summary with participant-clustered confidence intervals."""
     fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.2), dpi=300)
     
     conds = list(metrics["condition"])
@@ -136,6 +137,10 @@ def fig1_perception_metrics(trials: pd.DataFrame, metrics: pd.DataFrame, out_dir
     # (a) Response Latency Mean
     means = [metrics.loc[metrics["condition"] == c, "mean_rt_ms"].values[0] for c in conds]
     axes[0].bar(conds, means, color=PALETTE[:len(conds)], alpha=0.85, edgecolor="black")
+    rt_low = [metrics.loc[metrics["condition"] == c, "mean_rt_ms_ci95_low"].values[0] for c in conds]
+    rt_high = [metrics.loc[metrics["condition"] == c, "mean_rt_ms_ci95_high"].values[0] for c in conds]
+    axes[0].errorbar(conds, means, yerr=[np.asarray(means) - rt_low, np.asarray(rt_high) - means],
+                     fmt="none", ecolor="black", capsize=5, linewidth=1.5)
     axes[0].set_ylabel("Response Time (ms)")
     axes[0].set_title("(a) Response Latency")
     axes[0].grid(axis="y", linestyle="--", alpha=0.5)
@@ -143,7 +148,11 @@ def fig1_perception_metrics(trials: pd.DataFrame, metrics: pd.DataFrame, out_dir
     # (b) Accuracy Comparison
     accs = [metrics.loc[metrics["condition"] == c, "accuracy_pct"].values[0] for c in conds]
     axes[1].bar(conds, accs, color=PALETTE[:len(conds)], alpha=0.85, edgecolor="black")
-    axes[1].axhline(50, color="red", linestyle=":", linewidth=1, label="Chance (50%)")
+    acc_low = [metrics.loc[metrics["condition"] == c, "accuracy_pct_ci95_low"].values[0] for c in conds]
+    acc_high = [metrics.loc[metrics["condition"] == c, "accuracy_pct_ci95_high"].values[0] for c in conds]
+    axes[1].errorbar(conds, accs, yerr=[np.asarray(accs) - acc_low, np.asarray(acc_high) - accs],
+                     fmt="none", ecolor="black", capsize=5, linewidth=1.5)
+    axes[1].axhline(50, color="black", linestyle="--", linewidth=1.5, label="Chance (50%)")
     axes[1].set_ylabel("Accuracy (%)")
     axes[1].set_ylim(0, 105)
     axes[1].set_title("(b) Classification Accuracy")
@@ -157,6 +166,14 @@ def fig1_perception_metrics(trials: pd.DataFrame, metrics: pd.DataFrame, out_dir
     w = 0.35
     axes[2].bar(x - w/2, fprs, width=w, label="FPR", color=PALETTE[0], alpha=0.85, edgecolor="black")
     axes[2].bar(x + w/2, fnrs, width=w, label="FNR", color=PALETTE[1], alpha=0.85, edgecolor="black")
+    fpr_low = [metrics.loc[metrics["condition"] == c, "fpr_pct_ci95_low"].values[0] for c in conds]
+    fpr_high = [metrics.loc[metrics["condition"] == c, "fpr_pct_ci95_high"].values[0] for c in conds]
+    fnr_low = [metrics.loc[metrics["condition"] == c, "fnr_pct_ci95_low"].values[0] for c in conds]
+    fnr_high = [metrics.loc[metrics["condition"] == c, "fnr_pct_ci95_high"].values[0] for c in conds]
+    axes[2].errorbar(x - w/2, fprs, yerr=[np.asarray(fprs) - fpr_low, np.asarray(fpr_high) - fprs],
+                     fmt="none", ecolor="black", capsize=4, linewidth=1.3)
+    axes[2].errorbar(x + w/2, fnrs, yerr=[np.asarray(fnrs) - fnr_low, np.asarray(fnr_high) - fnrs],
+                     fmt="none", ecolor="black", capsize=4, linewidth=1.3)
     axes[2].set_xticks(x)
     axes[2].set_xticklabels(conds)
     axes[2].set_ylabel("Error Rate (%)")
@@ -175,7 +192,8 @@ def generate_scientific_plots() -> list:
     out_dir = resolve(cfg["dataset"]["figures_dir"])
     lat = pd.read_csv(proc / "latency_by_load.csv")
     metrics = pd.read_csv(proc / "metrics_summary.csv")
-    trials = load_human_trials(cfg)
+    from process_data import primary_analysis_trials
+    trials = primary_analysis_trials(load_human_trials(cfg), cfg)
 
     files = []
     files += fig1_latency_vs_load(lat, out_dir)
@@ -189,5 +207,4 @@ def generate_scientific_plots() -> list:
 
 if __name__ == "__main__":
     generate_scientific_plots()
-
 

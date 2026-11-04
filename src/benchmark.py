@@ -4,12 +4,13 @@ The timed function is evaluate_batch, run on batches of sample trials at several
 Only the call itself is timed; batch preparation and file I/O stay outside the timer.
 """
 import json
+import hashlib
 import time
 
 import numpy as np
 import pandas as pd
 
-from common import environment_metadata, is_valid_trial, load_config, resolve, trials_path
+from common import ROOT, environment_metadata, is_valid_trial, load_config, resolve, trials_path
 
 
 def evaluate_batch(batch: list, min_rt: float, max_rt: float) -> tuple:
@@ -47,6 +48,9 @@ def run_benchmark() -> list:
 
     env = environment_metadata()
     print(f"[INFO] Environment: {env['os_name']} {env['os_release']} | Python {env['python_version']} | CPUs: {env['cpu_count']}")
+    source_path = trials_path(config)
+    source = pd.read_csv(source_path)
+    source_sha256 = hashlib.sha256(source_path.read_bytes()).hexdigest()
     pool = build_pool(config)
     print(f"[INFO] Pool size: {len(pool)} trials | seed={seed}")
 
@@ -87,6 +91,12 @@ def run_benchmark() -> list:
 
     meta = {
         "environment": env,
+        "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "source_dataset": {
+            "path": source_path.relative_to(ROOT).as_posix() if source_path.is_relative_to(ROOT) else source_path.as_posix(),
+            "sha256": source_sha256,
+            "row_count": len(source),
+        },
         "random_seed": seed,
         "warmup_runs_per_level": bcfg["warmup_runs"],
         "benchmark_runs_per_level": bcfg["benchmark_runs"],

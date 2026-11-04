@@ -6,7 +6,13 @@
     "architecture": "AMD64",
     "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
     "cpu_count": 12,
-    "ram_gb": null
+    "ram_gb": 15.31
+  },
+  "generated_at_utc": "2026-11-04T23:10:28Z",
+  "source_dataset": {
+    "path": "data/real/participant_trials.csv",
+    "sha256": "28d6315ea21bd0fa75ace904c6a5c639dcb85231290d903efb0f3c9877c6f160",
+    "row_count": 960
   },
   "random_seed": 42,
   "warmup_runs_per_level": 20,
@@ -20,7 +26,7 @@
     50,
     100
   ],
-  "pool_size": 11,
+  "pool_size": 961,
   "synthetic_edge_cases": [
     {
       "stimulus_id": "synthetic_anticipatory",

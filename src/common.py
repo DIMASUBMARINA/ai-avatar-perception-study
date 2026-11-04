@@ -1,4 +1,5 @@
 """Shared helpers: project root, config, trial validation, environment metadata."""
+import ctypes
 import os
 import platform
 from pathlib import Path
@@ -42,9 +43,28 @@ def trials_path(cfg: dict = None) -> Path:
 def environment_metadata() -> dict:
     ram_gb = None
     try:
-        ram_gb = round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3, 2)
+        if os.name == "nt":
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("length", ctypes.c_ulong),
+                    ("memory_load", ctypes.c_ulong),
+                    ("total_phys", ctypes.c_ulonglong),
+                    ("avail_phys", ctypes.c_ulonglong),
+                    ("total_page_file", ctypes.c_ulonglong),
+                    ("avail_page_file", ctypes.c_ulonglong),
+                    ("total_virtual", ctypes.c_ulonglong),
+                    ("avail_virtual", ctypes.c_ulonglong),
+                    ("avail_extended_virtual", ctypes.c_ulonglong),
+                ]
+
+            memory = MemoryStatus()
+            memory.length = ctypes.sizeof(memory)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
+                ram_gb = round(memory.total_phys / 1024**3, 2)
+        else:
+            ram_gb = round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3, 2)
     except (ValueError, OSError, AttributeError):
-        pass  # sysconf is unavailable on Windows
+        ram_gb = None
     return {
         "python_version": platform.python_version(),
         "os_name": platform.system(),

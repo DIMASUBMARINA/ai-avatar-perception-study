@@ -1,27 +1,28 @@
 # 4. Experimental Results & Discussion
 
-In this section, we present the empirical evaluation of student recognition accuracy and cognitive error dynamics when distinguishing AI-generated avatars from authentic photographs under strictly controlled viewing constraints.
+## 4.1 Perceptual performance
 
-## 4.1 Perceptual Performance and Hypothesis Testing
+The primary analysis includes 22 of the 24 participants who completed both viewing conditions. The two participants who reported prior exposure are excluded according to the pre-specified rule in `config.yaml`; a sensitivity analysis including all participants is available in `data/processed/participant_level_tests.csv`. Each participant is the unit of analysis because each person completed both conditions.
 
-We evaluate classification performance using Overall Accuracy ($\text{Acc}$), alongside Signal Detection Theory sensitivity ($d'$). As summarized in Table 1, restricting visual exposure to $t = 3\text{s}$ leads to a noticeable degradation in human discrimination ability.
+Accuracy is the proportion of valid trials classified correctly. The positive class is an AI-generated avatar; FPR is the proportion of real photographs judged as AI, and FNR is the proportion of AI avatars judged as real. The table reports means of participant-level outcomes and 95% participant-bootstrap confidence intervals. The $d'$ values use the Hautus log-linear correction.
 
-$$\text{Acc} = \frac{\text{TP} + \text{TN}}{\text{TP} + \text{TN} + \text{FP} + \text{FN}} \times 100\% \quad (1)$$
+| Condition | Participants | Accuracy (%) | FPR (%) | FNR (%) | $d'$ | Median response time per participant (ms) |
+| :--- | ---: | :---: | :---: | :---: | :---: | :---: |
+| 3 s limit | 22 | 58.36 [52.00, 64.04] | 42.37 [35.10, 50.20] | 40.91 [34.09, 48.64] | 0.404 [0.057, 0.686] | 2267.58 [1822.10, 2728.64] |
+| Unrestricted | 22 | 60.24 [54.02, 66.67] | 39.66 [31.47, 48.18] | 39.75 [32.22, 47.02] | 0.543 [0.205, 0.900] | 3990.14 [2886.13, 5140.64] |
 
-Under unrestricted viewing ($t = \infty$), participants achieved near-perfect visual recognition ($\text{Acc} = 100.00 \pm 0.00\%$, $d' = 1.35 \pm 0.20$), outperforming automated benchmarks such as CNNDetector ($\text{Acc} = 88.50\%$). However, under the 3-second rapid exposure constraint ($t = 3\text{s}$), mean detection accuracy dropped to $75.00 \pm 18.24\%$ ($d' = 1.05 \pm 0.31$), confirming the statistical decay predicted by Hypothesis $H_{1,1}$.
+The paired accuracy difference (`3s_limit` minus `unrestricted`) was −1.87 percentage points (95% CI [−8.47, 5.12]; Wilcoxon signed-rank $W=101.5$, $p=0.6254$). This sample does not provide evidence of an accuracy difference; this non-significant result is not evidence that the conditions are equivalent. The all-participant sensitivity analysis likewise found no accuracy difference (−3.59 percentage points, 95% CI [−10.63, 3.49], $p=0.3520$). The paired difference in $d'$ was −0.138 (95% CI [−0.521, 0.216]; $p=0.4547$). FPR and FNR differences were also not statistically significant.
 
-### Table 1: Quantitative Baseline Comparison across Viewing Conditions
-| Condition / Model | Exposure ($t$) | Acc (%) $\uparrow$ | FPR (%) $\downarrow$ | FNR (%) $\downarrow$ | $d'$ $\uparrow$ | RT (ms) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| Random Guessing | — | 50.00 | 50.00 | 50.00 | 0.00 | — |
-| CNNDetector (SOTA) | Batch | *88.50* | *11.20* | *11.80* | *1.21* | — |
-| Human (3s Constraint) | $t = 3\text{s}$ | 75.00 ± 18.24 | 25.00 ± 18.24 | 25.00 ± 18.24 | 1.05 ± 0.31 | *1138.75* ± 182.24 |
-| Human (Unrestricted) | $t = \infty$ | **100.00** ± 0.00 | **0.00** ± 0.00 | **0.00** ± 0.00 | **1.35** ± 0.20 | 3650.00 ± 777.82 |
+## 4.2 Response latency and invalid-trial guardrail
 
-## 4.2 Cognitive Error Dynamics and Response Latency
+Median response time was lower in the 3-second condition. The mean paired difference between participant-level median response times was −1722.56 ms (95% CI [−2706.34, −851.06]; Wilcoxon $W=24$, $p=0.0004$). This difference is descriptive of the study sample and should not be interpreted as a causal effect independent of the experiment's block order and device context.
 
-To analyze the cognitive mechanisms underlying time-pressured classification, we compute the False Positive Rate ($\text{FPR}$) and False Negative Rate ($\text{FNR}$):
+The primary-sample TIR, calculated over all trials including invalid ones, was 0.23% in `3s_limit` (1/440 trials) and 0.68% in `unrestricted` (3/440 trials). Invalid trials are excluded from accuracy and response-time estimates but remain in this guardrail denominator.
 
-$$\text{FPR} = \frac{\text{FP}}{\text{FP} + \text{TN}} \times 100\%, \quad \text{FNR} = \frac{\text{FN}}{\text{TP} + \text{FN}} \times 100\% \quad (2)$$
+## 4.3 System benchmark
 
-Response latency accelerated significantly under time pressure ($1138.75 \pm 182.24\text{ ms}$ vs. $3650.00 \pm 777.82\text{ ms}$; Mann-Whitney $U = 0.0$, $p = 0.0444$). Both $\text{FPR}$ and $\text{FNR}$ expanded symmetrically to $25.00 \pm 18.24\%$ under the 3-second limit, indicating that brief exposure degrades feature extraction capacity broadly rather than biasing decision thresholds toward systemic hyper-trust or hyper-skepticism.
+The separate `evaluate_batch` microbenchmark runs 20 warm-ups and 30 measured runs at each of seven batch sizes. It characterizes local processing latency, not human response time or an external AI detector. Its raw input digest and environment are recorded in `data/raw/run_metadata.json`; the results are summarized in `data/processed/latency_by_load.csv`. Absolute latency values depend on the machine and should not be compared across machines without matching environments.
+
+## 4.4 Figures and reproducibility
+
+All figures are generated from the current configured dataset by `src/visualize.py` and exported as vector PDF and 300-DPI PNG. Human-trial uncertainty intervals resample participants as clusters. The executed notebook, output tables, and generated figures are stored alongside this report.
