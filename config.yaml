@@ -15,7 +15,7 @@ dataset:
   sample_logs_path: "data/sample/sample_logs.csv"      # pilot sample, used by the tests
   # CSV analysed by process_data / visualize / notebook / benchmark. Pilot by default.
   # After data collection: python src/import_web_data.py, then switch to "data/real/participant_trials.csv".
-  human_trials_path: "data/sample/sample_logs.csv"
+  human_trials_path: "data/real/participant_trials.csv"
   jsonl_output_path: "data/raw/test_run.jsonl"
   metadata_path: "data/raw/run_metadata.json"
   processed_dir: "data/processed"
