@@ -127,6 +127,46 @@ def fig4_error_asymmetry(metrics: pd.DataFrame, out_dir):
     ax.legend(loc="upper right")
     return _save(fig, "fig4_error_asymmetry", out_dir)
 
+def fig1_perception_metrics(trials: pd.DataFrame, metrics: pd.DataFrame, out_dir):
+    """Multi-panel scientific figure combining accuracy, latencies, and errors."""
+    fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.2), dpi=300)
+    
+    conds = list(metrics["condition"])
+    
+    # (a) Response Latency Mean
+    means = [metrics.loc[metrics["condition"] == c, "mean_rt_ms"].values[0] for c in conds]
+    axes[0].bar(conds, means, color=PALETTE[:len(conds)], alpha=0.85, edgecolor="black")
+    axes[0].set_ylabel("Response Time (ms)")
+    axes[0].set_title("(a) Response Latency")
+    axes[0].grid(axis="y", linestyle="--", alpha=0.5)
+    
+    # (b) Accuracy Comparison
+    accs = [metrics.loc[metrics["condition"] == c, "accuracy_pct"].values[0] for c in conds]
+    axes[1].bar(conds, accs, color=PALETTE[:len(conds)], alpha=0.85, edgecolor="black")
+    axes[1].axhline(50, color="red", linestyle=":", linewidth=1, label="Chance (50%)")
+    axes[1].set_ylabel("Accuracy (%)")
+    axes[1].set_ylim(0, 105)
+    axes[1].set_title("(b) Classification Accuracy")
+    axes[1].legend(loc="lower right")
+    axes[1].grid(axis="y", linestyle="--", alpha=0.5)
+    
+    # (c) Error Asymmetry (FPR vs FNR)
+    fprs = [metrics.loc[metrics["condition"] == c, "fpr_pct"].values[0] for c in conds]
+    fnrs = [metrics.loc[metrics["condition"] == c, "fnr_pct"].values[0] for c in conds]
+    x = np.arange(len(conds))
+    w = 0.35
+    axes[2].bar(x - w/2, fprs, width=w, label="FPR", color=PALETTE[0], alpha=0.85, edgecolor="black")
+    axes[2].bar(x + w/2, fnrs, width=w, label="FNR", color=PALETTE[1], alpha=0.85, edgecolor="black")
+    axes[2].set_xticks(x)
+    axes[2].set_xticklabels(conds)
+    axes[2].set_ylabel("Error Rate (%)")
+    axes[2].set_ylim(0, 105)
+    axes[2].set_title("(c) Error Asymmetry")
+    axes[2].legend(loc="upper right")
+    axes[2].grid(axis="y", linestyle="--", alpha=0.5)
+    
+    return _save(fig, "fig1_perception_metrics", out_dir)
+
 
 def generate_scientific_plots() -> list:
     cfg = load_config()
@@ -142,9 +182,12 @@ def generate_scientific_plots() -> list:
     files += fig2_distribution_boxplot(trials, metrics, out_dir)
     files += fig3_accuracy(metrics, out_dir)
     files += fig4_error_asymmetry(metrics, out_dir)
+    files += fig1_perception_metrics(trials, metrics, out_dir)
     print(f"[EXPORT] {len(files)} files (.pdf + .png @300 DPI) -> {out_dir}")
     return files
 
 
 if __name__ == "__main__":
     generate_scientific_plots()
+
+
