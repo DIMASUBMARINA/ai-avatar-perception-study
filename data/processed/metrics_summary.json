@@ -1,7 +1,7 @@
 {
   "dataset": {
     "path": "data/real/participant_trials.csv",
-    "sha256": "28d6315ea21bd0fa75ace904c6a5c639dcb85231290d903efb0f3c9877c6f160",
+    "sha256": "2739fbdfeb0182754f6fc8f87b04cc92da2dc9d908fb6115fc7e0b8d0f1a0ebb",
     "all_participants": 24,
     "primary_participants": 22,
     "excluded_prior_exposure": [
@@ -17,6 +17,7 @@
       "fpr_percent": 42.3737,
       "fnr_percent": 40.9091,
       "d_prime": 0.4043,
+      "criterion_c": -0.0133,
       "latency_metrics_ms": {
         "mean_of_participant_means": 2720.0256698564594,
         "mean_of_participant_medians": 2267.5795,
@@ -26,7 +27,7 @@
           "p99": 12555.136000000011
         }
       },
-      "tir_percent": 0.22727272727272727
+      "invalid_trial_rate_percent": 0.22727272727272727
     },
     "unrestricted": {
       "participant_count": 22,
@@ -36,6 +37,7 @@
       "fpr_percent": 39.6591,
       "fnr_percent": 39.7475,
       "d_prime": 0.5427,
+      "criterion_c": 0.0041,
       "latency_metrics_ms": {
         "mean_of_participant_means": 5291.574844497606,
         "mean_of_participant_medians": 3990.1386,
@@ -45,7 +47,7 @@
           "p99": 32869.15599999995
         }
       },
-      "tir_percent": 0.6818181818181818
+      "invalid_trial_rate_percent": 0.6818181818181818
     }
   }
 }

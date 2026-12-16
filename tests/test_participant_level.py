@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -43,9 +44,10 @@ def test_participant_table_values(tmp_path, monkeypatch):
     tab = pl.participant_table(p.load_human_trials(_cfg(path)))
     row = tab[(tab.participant_id == "P00") & (tab.condition == "3s_limit")].iloc[0]
     assert row.n_trials == 20 and row.n_valid == 20 and row.accuracy_pct == 75.0
-    assert row.accuracy_all_pct == 75.0 and row.tir_pct == 0.0
+    assert row.accuracy_all_pct == 75.0 and row.invalid_trial_rate_pct == 0.0
     # correct = trials t < 15, AI = odd t: AI answered right 7 of 10 -> FNR 30%; real answered right 8 of 10 -> FPR 20%
     assert row.fnr_pct == 30.0 and row.fpr_pct == 20.0
+    assert np.isfinite(row.criterion_c)
 
 
 def test_paired_test_detects_clear_difference(tmp_path, monkeypatch):
@@ -64,6 +66,32 @@ def test_paired_test_detects_clear_difference(tmp_path, monkeypatch):
     assert row.ci_high < 0, "the participant-level CI of the difference must exclude 0"
     chance = tests[tests.analysis.str.contains("chance") & (tests.condition == "unrestricted")].iloc[0]
     assert chance.p_value < 0.01
+    assert "sign-flip permutation" in row.analysis or "paired sign-flip" in row.test
+    assert {"criterion_c", "error_asymmetry_interaction_pp"} <= set(tests["metric"])
+
+
+def test_wilcoxon_reports_zero_ties_and_rank_biserial():
+    import participant_level as pl
+    details = pl._wilcoxon_details(np.array([0, 1, -1, 2, -2, 3], dtype=float))
+    assert details["nonzero_pairs"] == 5
+    assert details["zero_pairs"] == 1
+    assert details["tied_nonzero_pairs"] == 4
+    assert details["rank_biserial"] == pytest.approx(1 / 3)
+    assert np.isfinite(details["wilcoxon_p"])
+
+
+def test_permutation_test_targets_mean_and_handles_zero_differences():
+    import participant_level as pl
+    result = pl._permutation_mean_p(np.array([1, 1, 1, 1, 1, 1, 1, -1], dtype=float),
+                                    np.random.default_rng(42))
+    assert result < 0.1
+    assert pl._permutation_mean_p(np.zeros(8), np.random.default_rng(42)) == 1.0
+
+
+def test_power_sensitivity_returns_detectable_mean_difference():
+    import participant_level as pl
+    values = np.array([-5, -2, 1, 2, -1, 3, 4, -4, 2, -3, -5, 1, 4, 0, -2, 1, 2, -1, 3, -4, -1, 2])
+    assert 0 < pl._power_sensitivity(values) < 10
 
 
 def test_too_few_participants_gives_note_not_crash(tmp_path, monkeypatch):
@@ -84,7 +112,7 @@ def test_identical_conditions_do_not_crash(tmp_path, monkeypatch):
     cfg = _cfg(_synthetic(tmp_path, 8, same, same))
     tests = pl.participant_tests(pl.participant_table(p.load_human_trials(cfg)), cfg, np.random.default_rng(1))
     row = tests[tests.analysis.str.startswith("paired") & (tests.metric == "accuracy_pct")].iloc[0]
-    assert row.estimate == 0 and np.isnan(row.p_value) and "zero" in row.note
+    assert row.estimate == 0 and row.p_value == 1.0 and "all differences are zero" in row.wilcoxon_note
 
 
 def test_script_writes_outputs(tmp_path):

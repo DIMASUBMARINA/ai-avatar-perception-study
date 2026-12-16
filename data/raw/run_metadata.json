@@ -1,17 +1,17 @@
 {
   "environment": {
-    "python_version": "3.14.0",
+    "python_version": "3.14.3",
     "os_name": "Windows",
     "os_release": "11",
     "architecture": "AMD64",
-    "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
+    "processor": "Intel64 Family 6 Model 167 Stepping 1, GenuineIntel",
     "cpu_count": 12,
-    "ram_gb": 15.31
+    "ram_gb": 15.88
   },
-  "generated_at_utc": "2026-11-04T23:10:28Z",
+  "generated_at_utc": "2026-12-16T14:00:07Z",
   "source_dataset": {
     "path": "data/real/participant_trials.csv",
-    "sha256": "28d6315ea21bd0fa75ace904c6a5c639dcb85231290d903efb0f3c9877c6f160",
+    "sha256": "2739fbdfeb0182754f6fc8f87b04cc92da2dc9d908fb6115fc7e0b8d0f1a0ebb",
     "row_count": 960
   },
   "random_seed": 42,

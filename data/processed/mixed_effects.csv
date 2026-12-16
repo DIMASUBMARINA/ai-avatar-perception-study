@@ -1,0 +1,15 @@
+sample,n_participants,n_stimuli,n_trials,status,note,effect,term,estimate,std_error,ci_low,ci_high,odds_ratio,p_value
+primary,22,329,876,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,Intercept,0.59929,0.070902,0.460322,0.738258,1.820825,
+primary,22,329,876,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,"C(condition, Treatment(reference='unrestricted'))[T.3s_limit]",-0.075721,0.099835,-0.271398,0.119955,0.927075,0.448174
+primary,22,329,876,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,C(is_ai)[T.1],0.039233,0.100313,-0.157379,0.235846,1.040013,0.695717
+primary,22,329,876,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,C(block_order)[T.unrestricted_first],-0.09329,0.109344,-0.307604,0.121023,0.910929,0.393556
+primary,22,329,876,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,C(device_type)[T.pc],-0.173723,0.078025,-0.326653,-0.020794,0.840529,0.02598
+primary,22,329,876,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,random_intercept_sd,participant_intercept,0.442987,0.151844,0.328957,0.596545,,
+primary,22,329,876,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,random_intercept_sd,stimulus_intercept,0.340327,0.039018,0.31527,0.367375,,
+sensitivity: exclude unsure,20,314,796,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,Intercept,0.790012,0.074965,0.643081,0.936944,2.203424,
+sensitivity: exclude unsure,20,314,796,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,"C(condition, Treatment(reference='unrestricted'))[T.3s_limit]",-0.029471,0.10575,-0.236742,0.1778,0.970959,0.780488
+sensitivity: exclude unsure,20,314,796,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,C(is_ai)[T.1],-0.124312,0.105341,-0.330781,0.082156,0.883104,0.237963
+sensitivity: exclude unsure,20,314,796,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,C(block_order)[T.unrestricted_first],-0.131193,0.116468,-0.35947,0.097085,0.877049,0.259985
+sensitivity: exclude unsure,20,314,796,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,fixed,C(device_type)[T.pc],-0.297652,0.080766,-0.455955,-0.13935,0.742559,0.000228
+sensitivity: exclude unsure,20,314,796,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,random_intercept_sd,participant_intercept,0.466876,0.159159,0.341762,0.637794,,
+sensitivity: exclude unsure,20,314,796,fit,Variational-Bayes binomial mixed model; random intercepts for participant and stimulus.,random_intercept_sd,stimulus_intercept,0.39717,0.039931,0.367271,0.429504,,

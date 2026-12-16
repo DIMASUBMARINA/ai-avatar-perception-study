@@ -5,10 +5,10 @@ Task 3 artefact (Week 9). It contains the **formalisation of the metrics (LaTeX)
 
 ## 1. Formalisation of the metrics (Signal Detection Theory)
 
-The study examines how well a person can tell AI-generated avatars from real photos when viewing time is limited.
-Each trial $i$ is described by the triple $(y_i, \hat{y}_i, t_i)$.
+The study examines how well a person can distinguish StyleGAN3-generated face images from real photographs under a capped visual exposure.
+Each trial $i$ is described by its true label $y_i$, response $\hat{y}_i$, decision latency $r_i$, and measured face exposure $e_i$.
 
-**Convention:** the positive class is the AI avatar ($y=1$), the negative class is the real face ($y=0$).
+**Convention:** the positive class is the AI-generated face ($y=1$), the negative class is the real photograph ($y=0$).
 
 $$
 TP=\sum_i \mathbb{1}[y_i=1,\hat{y}_i=1],\quad
@@ -36,20 +36,36 @@ HR=\frac{TP+0.5}{TP+FN+1},\qquad FAR=\frac{FP+0.5}{FP+TN+1},\qquad
 d' = \Phi^{-1}(HR)-\Phi^{-1}(FAR)
 $$
 
-### Guardrail metric (share of invalid trials)
+Response criterion, using the same log-linear correction:
 
 $$
-TIR=\frac{\left|\{i:\text{ trial }i\text{ is invalid}\}\right|}{N_{\text{total}}}\cdot 100\%,
-\qquad TIR \le 15\%
+c=-\frac{1}{2}\left[\Phi^{-1}(HR)+\Phi^{-1}(FAR)\right]
 $$
 
-No upper bound $t_{max}$ is set by default, so the condition $t_i>t_{max}$ then never applies.
-For web trials, invalidity also includes the configured focus-loss and exposure-overshoot rules.
-The denominator is all trials in the condition, including invalid trials.
+For the primary accuracy outcome, the paired contrast is $\Delta Acc=Acc_{3s}-Acc_{\infty}$.
+The RQ2 error-asymmetry contrast is
 
-Invalid trials are **not deleted silently** (that would cause selection bias); they are counted in $TIR$.
-For data from the web experiment, a trial is additionally invalid if the participant switched tabs or if the face stayed on screen
-longer than the time limit plus a tolerance (see the main `README.md`); the upper bound $t_{max}$ may be set per condition.
+$$
+\Delta_{\mathrm{asym}}=(FPR_{3s}-FNR_{3s})-(FPR_{\infty}-FNR_{\infty}).
+$$
+
+### Invalid-trial rate and exposure manipulation checks
+
+$$
+\mathrm{InvalidTrialRate}=
+\frac{\left|\{i:\text{trial }i\text{ is invalid}\}\right|}{N_{\mathrm{total}}}\cdot100\%,
+\qquad \mathrm{InvalidTrialRate}\le15\%.
+$$
+
+The denominator includes every trial in the condition. Invalid trials are excluded from accuracy and error-rate estimates, but reported
+in the invalid-trial rate. For web trials, invalidity includes responses outside the configured response-time bounds, focus loss,
+and exposure overshoots. No upper response-time bound is set by default.
+
+The three-second manipulation limits **face visibility**, not response availability. In the restricted condition the observed exposure is
+the time from stimulus paint until an early response or the timer; response buttons remain available after the face disappears.
+Decision latency may therefore exceed 3 s. The analysis reports the per-participant share of responses with $r_i>3000$ ms.
+In the unrestricted condition, accuracy for $r_i\le3000$ ms versus $r_i>3000$ ms is exploratory and does not establish a causal
+effect of decision speed.
 
 ### Latency and uncertainty
 
@@ -66,18 +82,20 @@ resample benchmark runs within each load level.
 
 | Symbol | Meaning | Units |
 | :--- | :--- | :---: |
-| $y_i \in \{0,1\}$ | True class of the stimulus (1 = AI avatar) | — |
+| $y_i \in \{0,1\}$ | True class of the stimulus (1 = AI-generated face) | — |
 | $\hat{y}_i \in \{0,1\}$ | Participant's answer | — |
-| $t_i$ | Response time | ms |
+| $r_i$ | Decision latency from stimulus paint to response | ms |
+| $e_i$ | Measured face exposure duration | ms |
 | $t_{min}, t_{max}$ | Bounds of a valid response time (lower bound 200; the upper bound is optional and unset by default) | ms |
 | $N_{\text{valid}}$ | Number of valid trials in the condition, used for accuracy and error-rate denominators | — |
-| $N_{\text{total}}$ | Total number of trials in the condition, including invalid trials; used for TIR | — |
+| $N_{\text{total}}$ | Total number of trials in the condition, including invalid trials; used for invalid-trial rate | — |
 | $TP, TN, FP, FN$ | Entries of the confusion matrix | — |
 | $Acc$ | Detection accuracy | % |
 | $FPR, FNR$ | False positive / false negative rates | % |
 | $d'$ | SDT sensitivity index | — |
+| $c$ | SDT response criterion (positive indicates conservative AI responses) | — |
 | $\Phi^{-1}$ | Quantile function of the standard normal distribution | — |
-| $TIR$ | Trial Invalidity Rate (guardrail) | % |
+| InvalidTrialRate | Invalid-trial share (guardrail) | % |
 | $L_j$ | Latency of the `evaluate_batch` call in run $j$ | µs |
 | $Q_p$ | Empirical $p$-th percentile | same as the argument |
 | $B$ | Number of bootstrap iterations | — |
@@ -91,10 +109,12 @@ flowchart LR
     C["config.yaml<br/>seed, load, guardrails"]
     B["src/benchmark.py<br/>warm-up + benchmark runs"]
     R[("data/raw/test_run.jsonl<br/>raw measurements + phase")]
-    P["src/process_data.py<br/>warm-up filter, p50/p95/p99,<br/>bootstrap 95% CI, TIR"]
-    PL["src/participant_level.py<br/>prior-exposure primary sample,<br/>paired tests + cluster bootstrap"]
+    P["src/process_data.py<br/>warm-up filter, p50/p95/p99,<br/>bootstrap 95% CI, invalid-trial rate"]
+    PL["src/participant_level.py<br/>paired mean tests, RQ2 contrast,<br/>criterion c, equivalence and sensitivity"]
+    X["src/supplementary_analysis.py<br/>exposure manipulation checks"]
+    ME["src/mixed_effects.py<br/>crossed participant/stimulus<br/>logistic mixed model"]
     M[("data/processed/*.csv<br/>metrics_summary, latency_by_load")]
-    V["src/visualize.py<br/>fig1..fig4 (.pdf + .png)"]
+    V["src/visualize.py<br/>fig1..fig5 (.pdf + .png)"]
     F[("reports/figures/")]
     N["notebooks/01_data_analysis.ipynb<br/>reproducible analysis"]
 
@@ -104,9 +124,13 @@ flowchart LR
     R -- "MP2: cut-off of phase=warmup" --> P
     S --> P
     C --> P
-    P -- "MP3: aggregates, CI, guardrail TIR" --> M
+    P -- "MP3: aggregates, CIs, invalid-trial rate" --> M
     P --> PL
     PL --> M
+    P --> X
+    X --> M
+    P --> ME
+    ME --> M
     M --> V
     V --> F
     M --> N
@@ -122,4 +146,4 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | MP1 | `benchmark.py`, `time.perf_counter_ns()` around `evaluate_batch` | Pure batch processing time (I/O outside the timer) | `batch_latency_us` |
 | MP2 | `process_data.filter_warmup` | Cold-start cut-off | `phase == "warmup"` is discarded |
-| MP3 | `process_data.aggregate_*` | Aggregation, participant-clustered human CI, bootstrap-run latency CI, guardrail | `p50/p95/p99`, `ci95_*`, `tir_pct`, `error_rate_pct` |
+| MP3 | `process_data.aggregate_*` | Aggregation, participant-clustered human CI, bootstrap-run latency CI, invalid-trial guardrail | `p50/p95/p99`, `ci95_*`, `invalid_trial_rate_pct`, `error_rate_pct` |

@@ -15,6 +15,7 @@ from matplotlib.ticker import ScalarFormatter
 
 from common import load_config, resolve
 from process_data import load_human_trials
+from participant_level import _cluster_ci, participant_table
 
 PALETTE = sns.color_palette("colorblind")
 HATCHES = ["//", "xx", "..", "\\\\"]
@@ -128,6 +129,49 @@ def fig4_error_asymmetry(metrics: pd.DataFrame, out_dir):
     ax.legend(loc="upper right")
     return _save(fig, "fig4_error_asymmetry", out_dir)
 
+
+def fig5_error_asymmetry_interaction(trials: pd.DataFrame, cfg: dict, out_dir):
+    """Plot each participant's paired FPR-minus-FNR contrast in both conditions."""
+    participants = participant_table(trials)
+    wide = participants.pivot(index="participant_id", columns="condition", values=["fpr_pct", "fnr_pct"])
+    conditions = ["3s_limit", "unrestricted"]
+    asymmetry = pd.DataFrame(index=wide.index)
+    for condition in conditions:
+        asymmetry[condition] = wide["fpr_pct"][condition] - wide["fnr_pct"][condition]
+    asymmetry = asymmetry.dropna(subset=conditions)
+    values = [asymmetry[condition].to_numpy(dtype=float) for condition in conditions]
+    rng = np.random.default_rng(cfg["experiment"]["random_seed"])
+    n_boot = int(cfg["stats"]["bootstrap_iterations"])
+    level = float(cfg["stats"]["ci_level"])
+    intervals = [_cluster_ci(value, n_boot, level, rng) for value in values]
+    contrast = values[0] - values[1]
+    contrast_ci = _cluster_ci(contrast, n_boot, level, rng)
+
+    fig, ax = plt.subplots(figsize=(6.5, 4.5))
+    x = np.arange(len(conditions))
+    for first, second in asymmetry[conditions].to_numpy():
+        ax.plot(x, [first, second], color="0.55", alpha=0.35, linewidth=0.9, zorder=1)
+    means = [float(np.mean(value)) for value in values]
+    low = [interval[0] for interval in intervals]
+    high = [interval[1] for interval in intervals]
+    ax.errorbar(x, means, yerr=[np.asarray(means) - low, np.asarray(high) - means],
+                fmt="o-", color=PALETTE[0], ecolor=PALETTE[0], linewidth=2.2,
+                markersize=7, capsize=5, label="Mean and participant-bootstrap 95% CI", zorder=3)
+    ax.axhline(0, color="black", linestyle="--", linewidth=1.2, label="No error asymmetry")
+    ax.set_xticks(x)
+    ax.set_xticklabels(["3 s visibility cap", "Unrestricted"])
+    ax.set_ylabel("FPR − FNR (percentage points)")
+    ax.set_title(f"Paired error asymmetry by condition (N={len(asymmetry)} participants)")
+    ax.legend(loc="best", fontsize=8)
+    ax.text(
+        0.5, 0.02,
+        f"Difference-in-differences: {np.mean(contrast):+.2f} pp "
+        f"[{contrast_ci[0]:+.2f}, {contrast_ci[1]:+.2f}]",
+        transform=ax.transAxes, ha="center", va="bottom", fontsize=8,
+    )
+    return _save(fig, "fig5_error_asymmetry_interaction", out_dir)
+
+
 def fig1_perception_metrics(trials: pd.DataFrame, metrics: pd.DataFrame, out_dir):
     """Multi-panel summary with participant-clustered confidence intervals."""
     fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.2), dpi=300)
@@ -200,6 +244,7 @@ def generate_scientific_plots() -> list:
     files += fig2_distribution_boxplot(trials, metrics, out_dir)
     files += fig3_accuracy(metrics, out_dir)
     files += fig4_error_asymmetry(metrics, out_dir)
+    files += fig5_error_asymmetry_interaction(trials, cfg, out_dir)
     files += fig1_perception_metrics(trials, metrics, out_dir)
     print(f"[EXPORT] {len(files)} files (.pdf + .png @300 DPI) -> {out_dir}")
     return files

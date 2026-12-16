@@ -25,9 +25,11 @@ stats:
   bootstrap_iterations: 2000
   ci_level: 95.0
   iqr_factor: 1.5
+  equivalence_margin_pct_points: 5.0
+  equivalence_alpha: 0.05
 
 guardrails:
-  max_allowed_tir_percent: 15.0   # max share of invalid trials
+  max_allowed_invalid_trial_percent: 15.0
   min_valid_rt_ms: 200
   max_valid_rt_ms: null             # no upper limit by default; set a number (ms) to exclude very slow trials
   # Optional per-condition upper limit. Without a time limit slow answers can be legitimate,

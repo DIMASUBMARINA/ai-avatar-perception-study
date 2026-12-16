@@ -1,0 +1,6 @@
+analysis,condition,n_participants,n_trials,estimate,ci_low,ci_high,p_value,note
+participant-mean response share after exposure limit,3s_limit,22,440,30.9091,19.0852,44.0909,,"Denominator is all recorded trials; response time is decision latency, not face exposure."
+participant-mean response share after exposure limit,unrestricted,22,440,52.5,39.767,64.5455,,"Denominator is all recorded trials; response time is decision latency, not face exposure."
+post-hoc unrestricted accuracy by response speed,fast_le_3s,21,209,64.3475,54.2362,74.0092,,"Valid trials only; fast <= 3 s, slow > 3 s; exploratory and not causal."
+post-hoc unrestricted accuracy by response speed,slow_gt_3s,22,228,64.6934,56.6425,72.4833,,"Valid trials only; fast <= 3 s, slow > 3 s; exploratory and not causal."
+post-hoc paired unrestricted fast-minus-slow accuracy,fast_le_3s - slow_gt_3s,21,417,-0.5694,-12.599,11.3159,0.9282,Post-hoc paired sign-flip permutation test; participant bootstrap CI; not causal.

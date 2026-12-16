@@ -21,13 +21,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.optimize import brentq
 
 from common import load_config, resolve, trials_path
-from process_data import calculate_d_prime, load_human_trials
+from process_data import calculate_criterion_c, calculate_d_prime, load_human_trials
 
 A, B = "3s_limit", "unrestricted"
-PAIRED_METRICS = ["accuracy_pct", "fpr_pct", "fnr_pct", "d_prime", "median_rt_ms", "accuracy_all_pct"]
+PAIRED_METRICS = [
+    "accuracy_pct", "fpr_pct", "fnr_pct", "d_prime", "criterion_c",
+    "median_rt_ms", "accuracy_all_pct",
+]
 MIN_PAIRS = 6   # fewer participants than this: no p-value is reported (Wilcoxon would be meaningless)
+N_PERMUTATIONS = 100_000
 
 
 def participant_table(df: pd.DataFrame) -> pd.DataFrame:
@@ -40,11 +45,16 @@ def participant_table(df: pd.DataFrame) -> pd.DataFrame:
         false_alarms = int((neg["user_choice"] == 1).sum())
         rows.append({
             "participant_id": pid, "condition": cond, "n_trials": len(g), "n_valid": len(v),
-            "tir_pct": 100.0 * (1 - len(v) / len(g)),
+            "invalid_trial_rate_pct": 100.0 * (1 - len(v) / len(g)),
             "accuracy_pct": 100.0 * v["is_correct"].mean() if len(v) else np.nan,
             "fpr_pct": 100.0 * (neg["user_choice"] == 1).mean() if len(neg) else np.nan,
             "fnr_pct": 100.0 * (pos["user_choice"] == 0).mean() if len(pos) else np.nan,
             "d_prime": calculate_d_prime(
+                hits / len(pos) if len(pos) else 0.0,
+                false_alarms / len(neg) if len(neg) else 0.0,
+                len(pos), len(neg),
+            ),
+            "criterion_c": calculate_criterion_c(
                 hits / len(pos) if len(pos) else 0.0,
                 false_alarms / len(neg) if len(neg) else 0.0,
                 len(pos), len(neg),
@@ -56,15 +66,88 @@ def participant_table(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).round(3)
 
 
-def _wilcoxon(x: np.ndarray) -> tuple:
-    """Wilcoxon signed-rank on differences x; (statistic, p, note)."""
+def _wilcoxon_details(x: np.ndarray) -> dict:
+    """Wilcoxon signed-rank details, explicitly excluding zero differences."""
     x = x[~np.isnan(x)]
     if len(x) < MIN_PAIRS:
-        return np.nan, np.nan, f"fewer than {MIN_PAIRS} participants, no test"
-    if np.all(x == 0):
-        return np.nan, np.nan, "all differences are zero"
-    res = stats.wilcoxon(x)
-    return float(res.statistic), float(res.pvalue), ""
+        return {
+            "wilcoxon_w": np.nan, "wilcoxon_p": np.nan,
+            "nonzero_pairs": int(np.count_nonzero(x)), "zero_pairs": int(np.count_nonzero(x == 0)),
+            "tied_nonzero_pairs": 0, "rank_biserial": np.nan,
+            "wilcoxon_note": f"fewer than {MIN_PAIRS} participants, no test",
+        }
+    nonzero = x[x != 0]
+    if not len(nonzero):
+        return {
+            "wilcoxon_w": np.nan, "wilcoxon_p": np.nan, "nonzero_pairs": 0,
+            "zero_pairs": len(x), "tied_nonzero_pairs": 0, "rank_biserial": np.nan,
+            "wilcoxon_note": "all differences are zero",
+        }
+    abs_values = np.abs(nonzero)
+    _, counts = np.unique(abs_values, return_counts=True)
+    tied = int(np.sum(counts[counts > 1]))
+    ranks = stats.rankdata(abs_values)
+    positive = float(ranks[nonzero > 0].sum())
+    negative = float(ranks[nonzero < 0].sum())
+    res = stats.wilcoxon(nonzero, zero_method="wilcox", correction=False, alternative="two-sided", method="auto")
+    total = positive + negative
+    return {
+        "wilcoxon_w": float(res.statistic),
+        "wilcoxon_p": float(res.pvalue),
+        "nonzero_pairs": len(nonzero),
+        "zero_pairs": int(np.count_nonzero(x == 0)),
+        "tied_nonzero_pairs": tied,
+        "rank_biserial": (positive - negative) / total if total else np.nan,
+        "wilcoxon_note": "SciPy method=auto; zeros omitted; tied absolute differences use average ranks; two-sided",
+    }
+
+
+def _permutation_mean_p(x: np.ndarray, rng, n_permutations: int = N_PERMUTATIONS) -> float:
+    """Two-sided paired sign-flip permutation test of the arithmetic mean difference."""
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    if len(x) < MIN_PAIRS:
+        return np.nan
+    observed = abs(float(np.mean(x)))
+    if len(x) <= 16:
+        ids = np.arange(1 << len(x), dtype=np.uint32)[:, None]
+        bits = np.arange(len(x), dtype=np.uint32)
+        signs = 1.0 - 2.0 * ((ids >> bits) & 1)
+        permuted = np.abs(np.mean(signs * x, axis=1))
+        return float(np.mean(permuted >= observed - 1e-12))
+    exceed = 0
+    done = 0
+    while done < n_permutations:
+        size = min(10_000, n_permutations - done)
+        signs = rng.choice(np.array([-1.0, 1.0]), size=(size, len(x)))
+        permuted = np.abs(np.mean(signs * x, axis=1))
+        exceed += int(np.count_nonzero(permuted >= observed - 1e-12))
+        done += size
+    return (exceed + 1) / (n_permutations + 1)
+
+
+def _power_sensitivity(differences: np.ndarray, alpha: float = 0.05, target_power: float = 0.80) -> float:
+    """Smallest detectable mean difference for a paired t test using observed SD."""
+    differences = np.asarray(differences, dtype=float)
+    differences = differences[np.isfinite(differences)]
+    n = len(differences)
+    if n < 2:
+        return np.nan
+    sd = float(np.std(differences, ddof=1))
+    if sd == 0:
+        return 0.0
+    df = n - 1
+    critical = stats.t.ppf(1.0 - alpha / 2.0, df)
+
+    def achieved_power(effect: float) -> float:
+        ncp = effect * np.sqrt(n) / sd
+        return float(stats.nct.sf(critical, df, ncp) + stats.nct.cdf(-critical, df, ncp))
+
+    upper = sd
+    while achieved_power(upper) < target_power and upper < 8.0 * sd:
+        upper *= 2.0
+    detectable = brentq(lambda effect: achieved_power(effect) - target_power, 0.0, upper)
+    return float(detectable)
 
 
 def _cluster_ci(values: np.ndarray, n_boot: int, level: float, rng) -> tuple:
@@ -95,21 +178,86 @@ def participant_tests(table: pd.DataFrame, cfg: dict, rng, a: str = A, b: str = 
         # paired difference A - B
         pair = wide[[a, b]].dropna()
         diff = (pair[a] - pair[b]).to_numpy()
-        stat, p, note = _wilcoxon(diff)
+        wilcoxon = _wilcoxon_details(diff)
+        permutation_p = _permutation_mean_p(diff, rng)
         lo, hi = _cluster_ci(diff, n_boot, level, rng)
+        inference_note = (
+            f"fewer than {MIN_PAIRS} paired participants; no permutation or Wilcoxon p-value."
+            if len(diff) < MIN_PAIRS else
+            "Percentile bootstrap CI for mean difference; permutation test targets the same mean. "
+            "Wilcoxon results are supplementary."
+        )
         rows.append({"analysis": f"paired difference {a} - {b}", "metric": metric, "condition": "",
                      "n": len(diff), "estimate": diff.mean() if len(diff) else np.nan, "ci_low": lo, "ci_high": hi,
-                     "statistic": stat, "p_value": p, "note": note})
+                     "statistic": float(np.mean(diff)) if len(diff) else np.nan,
+                     "p_value": permutation_p, "test": "paired sign-flip permutation test for mean",
+                     **wilcoxon,
+                     "note": inference_note})
+        if metric == "accuracy_pct":
+            margin = float(cfg["stats"].get("equivalence_margin_pct_points", 5.0))
+            equivalence_alpha = float(cfg["stats"].get("equivalence_alpha", 0.05))
+            if len(diff) >= 2:
+                sd = float(np.std(diff, ddof=1))
+                se = sd / np.sqrt(len(diff))
+                t_critical = stats.t.ppf(1.0 - equivalence_alpha, len(diff) - 1)
+                eq_low, eq_high = (float(np.mean(diff) - t_critical * se),
+                                   float(np.mean(diff) + t_critical * se))
+                eq_status = "supported" if eq_low > -margin and eq_high < margin else "not established"
+                mde = _power_sensitivity(diff)
+            else:
+                eq_low = eq_high = mde = np.nan
+                eq_status = "not evaluated: fewer than 2 paired participants"
+            rows.append({
+                "analysis": "accuracy sensitivity power and 90% CI equivalence check",
+                "metric": metric, "condition": "", "n": len(diff),
+                "estimate": float(np.mean(diff)) if len(diff) else np.nan,
+                "ci_low": eq_low, "ci_high": eq_high, "statistic": np.nan, "p_value": np.nan,
+                "test": f"paired t sensitivity calculation; two one-sided {equivalence_alpha:.0%} CI criterion",
+                "equivalence_margin_pct_points": margin,
+                "minimum_detectable_effect_pct_points_80_power": mde,
+                "note": f"90% paired t CI; equivalence {eq_status}. MDE is post-hoc using observed SD, "
+                        "not an a priori sample-size justification.",
+            })
     # accuracy against chance (50%) in each condition
     wide = table.pivot(index="participant_id", columns="condition", values="accuracy_pct")
     for cond in (a, b):
         if cond not in wide:
             continue
         col = wide[cond].dropna().to_numpy()
-        stat, p, note = _wilcoxon(col - 50.0)
-        rows.append({"analysis": "accuracy vs 50% chance (Wilcoxon)", "metric": "accuracy_pct", "condition": cond,
+        differences = col - 50.0
+        wilcoxon = _wilcoxon_details(differences)
+        p = _permutation_mean_p(differences, rng)
+        rows.append({"analysis": "accuracy mean vs 50% chance (sign-flip permutation)", "metric": "accuracy_pct", "condition": cond,
                      "n": len(col), "estimate": col.mean() if len(col) else np.nan, "ci_low": np.nan, "ci_high": np.nan,
-                     "statistic": stat, "p_value": p, "note": note})
+                     "statistic": float(np.mean(differences)) if len(differences) else np.nan,
+                     "p_value": p, "test": "one-sample sign-flip permutation test for mean difference from 50%",
+                     **wilcoxon,
+                     "note": (
+                         f"fewer than {MIN_PAIRS} participants; no permutation or Wilcoxon p-value."
+                         if len(col) < MIN_PAIRS else
+                         "Wilcoxon signed-rank on differences from chance reported as supplementary detail."
+                     )})
+
+    if a in table["condition"].unique() and b in table["condition"].unique():
+        error_rates = table.pivot(index="participant_id", columns="condition", values=["fpr_pct", "fnr_pct"])
+        if all((metric, condition) in error_rates.columns for metric in ("fpr_pct", "fnr_pct") for condition in (a, b)):
+            paired = error_rates[[("fpr_pct", a), ("fnr_pct", a), ("fpr_pct", b), ("fnr_pct", b)]].dropna()
+            contrast = ((paired[("fpr_pct", a)] - paired[("fnr_pct", a)]) -
+                        (paired[("fpr_pct", b)] - paired[("fnr_pct", b)])).to_numpy()
+            wilcoxon = _wilcoxon_details(contrast)
+            lo, hi = _cluster_ci(contrast, n_boot, level, rng)
+            rows.append({
+                "analysis": f"RQ2 error-asymmetry interaction ({a} - {b})",
+                "metric": "error_asymmetry_interaction_pp", "condition": "", "n": len(contrast),
+                "estimate": float(np.mean(contrast)) if len(contrast) else np.nan,
+                "ci_low": lo, "ci_high": hi,
+                "statistic": float(np.mean(contrast)) if len(contrast) else np.nan,
+                "p_value": _permutation_mean_p(contrast, rng),
+                "test": "paired sign-flip permutation test for mean difference-in-differences",
+                **wilcoxon,
+                "note": "Positive values indicate a larger FPR-minus-FNR asymmetry in the 3 s condition; "
+                        "percentile bootstrap CI resamples participants.",
+            })
     return pd.DataFrame(rows).round(4)
 
 
@@ -176,6 +324,12 @@ def run(cfg: dict = None, out_dir=None) -> tuple:
     parts = [participant_tests(table[table["in_primary"]], cfg, np.random.default_rng(seed)).assign(sample="primary")]
     if excluded:
         parts.append(participant_tests(table, cfg, np.random.default_rng(seed)).assign(sample="sensitivity: all participants"))
+    if "prior_exposure" in table.columns:
+        no_unsure = table[table["in_primary"] & table["prior_exposure"].ne("unsure")]
+        if no_unsure["participant_id"].nunique() < table[table["in_primary"]]["participant_id"].nunique():
+            parts.append(participant_tests(no_unsure, cfg, np.random.default_rng(seed)).assign(
+                sample="sensitivity: exclude unsure"
+            ))
     leak = leakage_checks(df, cfg)
     if len(leak):
         parts.append(leak.assign(sample="check: all participants"))

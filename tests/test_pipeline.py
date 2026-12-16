@@ -56,7 +56,7 @@ def test_scripts_run_from_any_directory(repo_copy, tmp_path):
         assert res.returncode == 0, f"{script} failed:\n{res.stderr[-800:]}"
     assert (repo_copy / "data/raw/test_run.jsonl").exists()
     assert (repo_copy / "data/processed/metrics_summary.csv").exists()
-    for fig in ("fig1_latency_vs_load", "fig2_distribution_boxplot"):
+    for fig in ("fig1_latency_vs_load", "fig2_distribution_boxplot", "fig5_error_asymmetry_interaction"):
         for ext in ("pdf", "png"):
             assert (repo_copy / "reports/figures" / f"{fig}.{ext}").exists()
 
@@ -88,7 +88,7 @@ def test_summary_metrics_on_sample(repo_copy):
     m = pd.read_csv(repo_copy / "data/processed/metrics_summary.csv").set_index("condition")
     assert m.loc["3s_limit", "accuracy_pct"] == 75.0
     assert m.loc["3s_limit", "fpr_pct"] == 25.0 and m.loc["3s_limit", "fnr_pct"] == 25.0
-    assert m.loc["3s_limit", "tir_pct"] == 0.0
+    assert m.loc["3s_limit", "invalid_trial_rate_pct"] == 0.0
     assert m.loc["unrestricted", "accuracy_pct"] == 100.0
 
 
@@ -142,7 +142,7 @@ def test_required_task3_files_exist():
 
 def test_figures_exported_as_pdf_and_300dpi_png():
     from PIL import Image
-    for name in ("fig1_latency_vs_load", "fig2_distribution_boxplot"):
+    for name in ("fig1_latency_vs_load", "fig2_distribution_boxplot", "fig5_error_asymmetry_interaction"):
         pdf, png = ROOT / "reports/figures" / f"{name}.pdf", ROOT / "reports/figures" / f"{name}.png"
         assert pdf.read_bytes()[:4] == b"%PDF"
         assert round(Image.open(png).info["dpi"][0]) >= 300

@@ -69,6 +69,20 @@ def test_unsure_is_kept_by_default(tmp_path, monkeypatch):
     assert table["in_primary"].all()
 
 
+def test_unsure_exclusion_is_reported_as_additional_sensitivity(tmp_path, monkeypatch):
+    import participant_level as pl
+    monkeypatch.delenv("AVATAR_TRIALS_PATH", raising=False)
+    prior = ["no"] * 8 + ["unsure"] * 2 + ["yes"] * 2
+    cfg = _cfg(_csv(tmp_path, [14] * 12, [17] * 12, prior))
+    _, tests, _ = pl.run(cfg, tmp_path / "out")
+    unsure = tests[tests["sample"] == "sensitivity: exclude unsure"]
+    accuracy = unsure[
+        unsure["analysis"].str.startswith("paired difference") & (unsure["metric"] == "accuracy_pct")
+    ].iloc[0]
+    assert accuracy["n"] == 8
+    assert "sensitivity: all participants" in set(tests["sample"])
+
+
 def test_leakage_check_detects_rising_accuracy(tmp_path, monkeypatch):
     import participant_level as pl
     monkeypatch.delenv("AVATAR_TRIALS_PATH", raising=False)
